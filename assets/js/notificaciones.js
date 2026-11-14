@@ -41,7 +41,7 @@ function _textoVencimiento(dias) {
 
 function obtenerCuentasProximas() {
   return state.tarjetas
-    .filter(t => t.diaPago)
+    .filter(t => t.diaPago && !t.oculta)
     .map(t => {
       const fecha = proximaFechaPago(t.diaPago);
       return { ...t, fecha, dias: _diasHasta(fecha) };

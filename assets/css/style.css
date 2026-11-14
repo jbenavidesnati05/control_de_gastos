@@ -580,6 +580,37 @@ header h1 {
   cursor: not-allowed;
 }
 
+.btn-ocultar-col {
+  padding: 3px 10px;
+  font-size: 12px;
+  background: transparent;
+  color: #4a5568;
+  border: 1px solid #cbd5e0;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.btn-ocultar-col:hover {
+  background: #4a5568;
+  color: white;
+  border-color: #4a5568;
+}
+
+/* Cuenta oculta: atenuada en el modal, el botón "Mostrar" queda resaltado */
+.col-item-oculta {
+  background: #edf2f7;
+  border-style: dashed;
+}
+
+.col-item-oculta > :not(.btn-ocultar-col) { opacity: 0.45; }
+
+.col-item-oculta .btn-ocultar-col {
+  color: #3182ce;
+  border-color: #3182ce;
+}
+
 .col-agregar {
   border-top: 1px solid #e2e8f0;
   padding-top: 16px;
@@ -1133,6 +1164,71 @@ tbody td {
   gap: 20px;
 }
 
+/* ── Sub-pestañas de Análisis ── */
+.sub-nav {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.sub-nav::-webkit-scrollbar { display: none; }
+
+.sub-tab {
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #4a5568;
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 20px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+.sub-tab:hover { border-color: #3182ce; color: #3182ce; }
+.sub-tab.sub-tab-activo {
+  background: #3182ce;
+  border-color: #3182ce;
+  color: white;
+}
+
+.sub-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.sub-panel.hidden { display: none; }
+
+/* ── Tablas plegables ── */
+.tabla-plegable { margin-top: 12px; }
+.tabla-plegable > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: #3182ce;
+  list-style: none;
+  user-select: none;
+}
+.tabla-plegable > summary::-webkit-details-marker { display: none; }
+.tabla-plegable > summary::before { content: '▸ '; }
+.tabla-plegable[open] > summary::before { content: '▾ '; }
+.tabla-plegable .chart-tabla-aux { margin-top: 10px; }
+.ia-detalle .ia-grid { margin-top: 10px; }
+
+/* Botón tipo enlace */
+.btn-link {
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4a5568;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.btn-link:hover { color: #3182ce; text-decoration: underline; }
+
 /* ── Tarjetas resumen ── */
 .analisis-cards {
   display: grid;
@@ -1196,15 +1292,286 @@ tbody td {
 .rc-acento-cr  .rc-acento-bar { background: #E66C37; }
 .rc-acento-od  .rc-acento-bar { background: #744EC2; }
 .rc-acento-gen .rc-acento-bar { background: #12239E; }
+.rc-acento-carga .rc-acento-bar { background: #a0aec0; }
+.rc-carga-ok   .rc-acento-bar { background: #38a169; }
+.rc-carga-warn .rc-acento-bar { background: #d69e2e; }
+.rc-carga-risk .rc-acento-bar { background: #e53e3e; }
+.rc-valor-sm { font-size: 15px; color: #718096; }
+
+/* ── Plan de créditos ── */
+.plan-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #c05621;
+  background: #feebc8;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.plan-meses  { color: #a0aec0; font-size: 11px; }
+.plan-alerta { color: #e53e3e; font-weight: 600; font-size: 12px; }
+.plan-aviso  { color: #a0aec0; font-size: 12px; }
+.plan-nota {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #a0aec0;
+  line-height: 1.5;
+}
+
+/* ── API key de IA (modal) ── */
+.ia-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.input-ia-key {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: monospace;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+}
+.ia-estado {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #718096;
+}
+.ia-estado-ok    { color: #38a169; font-weight: 600; }
+.ia-estado-error { color: #e53e3e; font-weight: 600; }
+
+/* ── Recuadro IA en Análisis ── */
+.ia-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.ia-header .chart-title { margin-bottom: 0; }
+.ia-preview { margin-top: 14px; }
+.ia-meta  { font-size: 12px; color: #4a5568; margin-bottom: 8px; }
+.ia-aviso { font-size: 12px; color: #c05621; margin-bottom: 8px; }
+.ia-json {
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: #1a202c;
+  color: #e2e8f0;
+  border-radius: 8px;
+  white-space: pre;
+}
+
+/* ── Resultado del análisis IA ── */
+.ia-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+.ia-resultado { margin-top: 16px; }
+.ia-resumen {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #2d3748;
+  padding: 12px 14px;
+  background: #ebf8ff;
+  border-left: 4px solid #3182ce;
+  border-radius: 6px;
+}
+.ia-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 14px;
+}
+.ia-col {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f7fafc;
+  border: 1px solid #e2e8f0;
+}
+.ia-col-ok   { border-top: 3px solid #38a169; }
+.ia-col-warn { border-top: 3px solid #d69e2e; }
+.ia-col h4, .ia-subtitulo {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #4a5568;
+  margin-bottom: 8px;
+}
+.ia-subtitulo { margin-top: 18px; }
+.ia-col ul, .ia-obs ul { padding-left: 18px; font-size: 13px; line-height: 1.55; color: #2d3748; }
+.ia-col li + li, .ia-obs li + li { margin-top: 4px; }
+.ia-rec {
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  margin-top: 8px;
+}
+.ia-rec-num {
+  flex: 0 0 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #3182ce;
+  color: white;
+  font-weight: 700;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ia-rec-body   { min-width: 0; }
+.ia-rec-titulo { font-weight: 700; font-size: 14px; color: #1a202c; }
+.ia-rec-monto  {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  font-size: 12px;
+  color: #276749;
+  background: #c6f6d5;
+  border-radius: 10px;
+}
+.ia-rec-detalle { font-size: 13px; color: #4a5568; margin-top: 3px; line-height: 1.5; }
+.ia-obs { margin-top: 14px; font-size: 12px; color: #718096; }
+.ia-obs summary { cursor: pointer; }
+.ia-obs ul { margin-top: 6px; color: #718096; font-size: 12px; }
+.ia-pie, .ia-vacio { font-size: 11px; color: #a0aec0; margin-top: 12px; }
+.ia-vacio { margin-top: 0; }
+.ia-cargando { font-size: 13px; color: #4a5568; }
+.ia-error    { font-size: 13px; color: #e53e3e; font-weight: 600; }
+
+@media (max-width: 640px) {
+  .ia-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── Resultado IA: párrafo + 3 recomendaciones ── */
+.ia-recs3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.ia-rec3 {
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-top: 3px solid #d69e2e;
+  border-radius: 8px;
+  background: white;
+}
+.ia-rec3-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 700;
+  font-size: 14px;
+  color: #1a202c;
+}
+.ia-rec3-head .ia-rec-num { flex: 0 0 22px; height: 22px; font-size: 12px; }
+.ia-rec3-evid   { font-size: 12px; color: #718096; margin-top: 6px; line-height: 1.5; }
+.ia-rec3-accion { font-size: 13px; color: #276749; font-weight: 600; margin-top: 8px; line-height: 1.5; }
+
+/* ── Resultado IA: asesor ── */
+.ia-diagnostico {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  background: #f7fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.ia-diagnostico p { font-size: 14px; line-height: 1.6; color: #1a202c; margin: 0; }
+.ia-riesgo {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  border-radius: 12px;
+  color: white;
+}
+.ia-riesgo-ok   { background: #38a169; }
+.ia-riesgo-warn { background: #d69e2e; }
+.ia-riesgo-risk { background: #dd6b20; }
+.ia-riesgo-crit { background: #e53e3e; }
+
+.ia-atacar {
+  margin-top: 14px;
+  padding: 14px 16px;
+  background: #fffaf0;
+  border: 1px solid #fbd38d;
+  border-left: 4px solid #dd6b20;
+  border-radius: 8px;
+}
+.ia-atacar-label  { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #c05621; }
+.ia-atacar-obj    { font-size: 16px; font-weight: 700; color: #1a202c; margin-top: 4px; }
+.ia-atacar-txt    { font-size: 13px; color: #4a5568; margin-top: 4px; line-height: 1.5; }
+.ia-atacar-accion { font-size: 13px; font-weight: 600; color: #2d3748; margin-top: 8px; line-height: 1.5; }
+
+.ia-plan { padding-left: 20px; font-size: 13px; line-height: 1.6; color: #2d3748; }
+.ia-plan li + li { margin-top: 4px; }
+
+.ia-habitos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.ia-habito {
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: white;
+}
+.ia-habito-titulo { font-weight: 700; font-size: 14px; color: #1a202c; }
+.ia-habito-evid   { font-size: 12px; color: #718096; margin-top: 2px; font-style: italic; }
+.ia-habito-fila   { font-size: 13px; color: #4a5568; margin-top: 8px; line-height: 1.5; }
+.ia-habito-fila span {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #a0aec0;
+}
+.ia-habito-hacer { color: #276749; font-weight: 500; }
+.ia-cuidado ul { padding-left: 18px; margin-top: 8px; font-size: 13px; line-height: 1.55; color: #2d3748; }
+
+/* ── Ingreso mensual (modal) ── */
+.input-ingreso {
+  width: 100%;
+  max-width: 220px;
+  padding: 7px 10px;
+  font-size: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+}
+.col-ayuda {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #a0aec0;
+}
 
 /* ── Grid de gráficas ── */
 .analisis-charts-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 20px;
 }
 
+/* Gráficas con tablas mensuales (crecen cada mes): una debajo de la otra */
+.analisis-charts-grid--full {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .chart-box {
+  min-width: 0;
   background: white;
   border-radius: 10px;
   padding: 18px 20px 20px;
@@ -1295,6 +1662,13 @@ tbody td {
   color: #1a202c;
   font-weight: 700;
   border-top: 2px solid #cbd5e0;
+}
+
+/* Filas de desglose del pago (intereses vs capital) bajo el total */
+.tabla-variacion tfoot .tr-desglose td {
+  background: #f7fafc;
+  color: #4a5568;
+  font-size: 12px;
 }
 
 /* ── Responsive análisis ── */

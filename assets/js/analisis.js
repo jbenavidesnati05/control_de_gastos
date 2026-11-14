@@ -2,6 +2,7 @@ let _chartEvolucion  = null;
 let _chartRanking    = null;
 let _chartGastosTC   = null;
 let _chartPagos      = null;
+let _chartInteresesCR = null;
 
 // ── Vista toggle ─────────────────────────────────────────────────────────────
 
@@ -17,6 +18,46 @@ function mostrarVista(vista) {
 function initAnalisis() {
   document.getElementById('tab-tabla').addEventListener('click',   () => mostrarVista('tabla'));
   document.getElementById('tab-analisis').addEventListener('click', () => mostrarVista('analisis'));
+  document.querySelectorAll('.sub-tab').forEach(btn =>
+    btn.addEventListener('click', () => mostrarSubTab(btn.dataset.subtab)));
+  mostrarSubTab(_leerSubTab(), false);
+}
+
+// ── Sub-pestañas de Análisis ────────────────────────────────────────────────
+// Solo se dibuja la sub-pestaña visible (Chart.js no puede medir un canvas oculto).
+
+const SUBTABS        = ['resumen', 'tarjetas', 'creditos', 'pagos'];
+const SUBTAB_STORAGE = 'cg_subtab_analisis';
+let   _subTab        = 'resumen';
+
+function _leerSubTab() {
+  try {
+    const v = localStorage.getItem(SUBTAB_STORAGE);
+    return SUBTABS.includes(v) ? v : 'resumen';
+  } catch { return 'resumen'; }
+}
+
+function mostrarSubTab(nombre, renderizar = true) {
+  _subTab = SUBTABS.includes(nombre) ? nombre : 'resumen';
+  try { localStorage.setItem(SUBTAB_STORAGE, _subTab); } catch { /* sin storage */ }
+  document.querySelectorAll('.sub-tab').forEach(b =>
+    b.classList.toggle('sub-tab-activo', b.dataset.subtab === _subTab));
+  document.querySelectorAll('.sub-panel').forEach(p =>
+    p.classList.toggle('hidden', p.dataset.panel !== _subTab));
+  if (renderizar) renderAnalisis();
+}
+
+// Muestra un mensaje en lugar de la gráfica (sin perder el contenedor)
+function _chartVacio(id, html) {
+  const wrap = document.querySelector(`[data-chart="${id}"]`);
+  if (wrap) wrap.innerHTML = html;
+}
+
+// Devuelve el contexto 2D, recreando el canvas si antes se mostró un mensaje vacío
+function _ctx(id) {
+  const wrap = document.querySelector(`[data-chart="${id}"]`);
+  if (!document.getElementById(id)) wrap.innerHTML = `<canvas id="${id}"></canvas>`;
+  return document.getElementById(id).getContext('2d');
 }
 
 // ── Datos calculados ─────────────────────────────────────────────────────────
@@ -52,12 +93,14 @@ function _nombreMes(anio, mesIndex) {
   return txt.charAt(0).toUpperCase() + txt.slice(1);
 }
 
-// Agrupa los gastos de cada tarjeta TC por mes calendario (getGastos = gasto real,
-// compras nuevas). Solo períodos cerrados y no iniciales — si hubo más de un cierre
-// en el mismo mes, se suman. Tarjetas sin ningún movimiento se excluyen del resultado.
-// Las tarjetas quedan ordenadas de mayor a menor gasto total para comparar cuál se usa más.
-function getGastosMensualesPorTarjeta() {
-  const cuentas = state.tarjetas.filter(t => t.tipo === 'TC');
+// Agrupa getGastos (Deuda Actual − Saldo anterior) de cada cuenta del tipo dado por
+// mes calendario. Solo períodos cerrados y no iniciales — si hubo más de un cierre
+// en el mismo mes, se suman. Cuentas sin ningún movimiento se excluyen del resultado.
+// Quedan ordenadas de mayor a menor total para comparar cuál pesa más.
+// - TC: compras nuevas + intereses.
+// - CR: solo intereses (un crédito no tiene compras nuevas). Usar getInteresCR.
+function getGastosMensualesPorTarjeta(tipo = 'TC', valorFn = getGastos) {
+  const cuentas = state.tarjetas.filter(t => t.tipo === tipo);
   const buckets = new Map(); // "YYYY-MM" -> { anio, mes, valores: { tarjetaId: monto } }
 
   state.periodos.forEach((p, idx) => {
@@ -66,7 +109,7 @@ function getGastosMensualesPorTarjeta() {
     const clave = `${yyyy}-${String(mm).padStart(2, '0')}`;
     if (!buckets.has(clave)) buckets.set(clave, { anio: yyyy, mes: mm - 1, valores: {} });
     const valores = buckets.get(clave).valores;
-    cuentas.forEach(t => { valores[t.id] = (valores[t.id] || 0) + getGastos(idx, t.id); });
+    cuentas.forEach(t => { valores[t.id] = (valores[t.id] || 0) + valorFn(idx, t.id); });
   });
 
   const claves = [...buckets.keys()].sort();
@@ -114,6 +157,29 @@ function getPagosMensuales() {
   return { labels, tc, cr, od, total };
 }
 
+// Intereses de créditos por mes (por crédito) + lo pagado a créditos en esos mismos
+// meses, para separar cuánto del pago se fue a intereses y cuánto abonó a capital.
+// Incluye créditos ocultos: los intereses que se pagaron en el pasado son reales.
+// Interés de un crédito en un período = Deuda Actual − Saldo anterior, EXCEPTO cuando
+// el saldo anterior es 0: ahí el crédito apenas se registra (o se volvió a desembolsar)
+// y ese aumento es el monto del crédito, no interés. El interés cuenta desde el siguiente.
+// Nunca es negativo: si la deuda bajó frente al saldo anterior (abono extra o ajuste del
+// banco), ese período aporta 0 de interés. Luego se suma por mes calendario.
+function getInteresCR(idx, tId) {
+  if (idx === 0 || getSaldo(idx - 1, tId) === 0) return 0;
+  return Math.max(0, getGastos(idx, tId));
+}
+
+function getInteresesMensualesCR() {
+  const { labels, datasets } = getGastosMensualesPorTarjeta('CR', getInteresCR);
+  const pagos       = getPagosMensuales();
+  const pagosPorMes = new Map(pagos.labels.map((l, i) => [l, pagos.cr[i]]));
+  const intereses   = labels.map((_, i) => datasets.reduce((sum, ds) => sum + ds.data[i], 0));
+  const pagado      = labels.map(l => pagosPorMes.get(l) || 0);
+  const capital     = pagado.map((p, i) => p - intereses[i]);
+  return { labels, datasets, intereses, pagado, capital };
+}
+
 // ── Render principal ─────────────────────────────────────────────────────────
 
 function renderAnalisis() {
@@ -124,28 +190,37 @@ function renderAnalisis() {
   if (cerrados.length === 0) {
     document.getElementById('analisis-cards').innerHTML =
       '<p class="analisis-empty">Aún no hay períodos cerrados. Cierra al menos un período para ver el análisis.</p>';
-    document.getElementById('chart-evolucion').closest('.chart-canvas-wrap').innerHTML =
-      '<p class="chart-empty">Sin historial disponible.</p>';
-    document.getElementById('chart-ranking').closest('.chart-canvas-wrap').innerHTML =
-      '<p class="chart-empty">Sin historial disponible.</p>';
-    document.getElementById('chart-gastos-tc').closest('.chart-canvas-wrap').innerHTML =
-      '<p class="chart-empty">Sin historial disponible.</p>';
-    document.getElementById('chart-pagos').closest('.chart-canvas-wrap').innerHTML =
-      '<p class="chart-empty">Sin historial disponible.</p>';
+    _chartVacio('chart-evolucion', '<p class="chart-empty">Sin historial disponible.</p>');
+    _chartVacio('chart-ranking', '<p class="chart-empty">Sin historial disponible.</p>');
+    _chartVacio('chart-gastos-tc', '<p class="chart-empty">Sin historial disponible.</p>');
+    _chartVacio('chart-pagos', '<p class="chart-empty">Sin historial disponible.</p>');
+    _chartVacio('chart-intereses-cr', '<p class="chart-empty">Sin historial disponible.</p>');
+    document.getElementById('tabla-intereses-cr').innerHTML = '';
+    document.getElementById('tabla-plan-cr').innerHTML = '';
+    document.getElementById('plan-cr-nota').textContent = '';
     document.getElementById('tabla-gastos-tc').innerHTML = '';
     document.getElementById('tabla-pagos').innerHTML = '';
     document.getElementById('tabla-variacion').innerHTML = '';
     return;
   }
 
-  renderResumenCards();
-  renderChartEvolucion();
-  renderChartRanking();
-  renderChartGastosTC();
-  renderTablaGastosTC();
-  renderChartPagos();
-  renderTablaPagos();
-  renderTablaVariacion();
+  // Solo la sub-pestaña visible
+  if (_subTab === 'resumen') {
+    renderResumenCards();
+    renderChartEvolucion();
+    renderChartRanking();
+    renderTablaVariacion();
+  } else if (_subTab === 'tarjetas') {
+    renderChartGastosTC();
+    renderTablaGastosTC();
+  } else if (_subTab === 'creditos') {
+    renderTablaPlanCR();
+    renderChartInteresesCR();
+    renderTablaInteresesCR();
+  } else if (_subTab === 'pagos') {
+    renderChartPagos();
+    renderTablaPagos();
+  }
 }
 
 // ── Tarjetas de resumen ───────────────────────────────────────────────────────
@@ -188,7 +263,43 @@ function renderResumenCards() {
     mkCard('tc',  'Tarjetas de Crédito (TC)', ultimo.totalTC,  vTC.monto,  vTC.pct)  +
     mkCard('cr',  'Créditos (CR)',             ultimo.totalCR,  vCR.monto,  vCR.pct)  +
     mkCard('od',  'Otras Deudas (OD)',         ultimo.totalOD,  vOD.monto,  vOD.pct)  +
-    mkCard('gen', 'Total General',             ultimo.total,    vTot.monto, vTot.pct);
+    mkCard('gen', 'Total General',             ultimo.total,    vTot.monto, vTot.pct) +
+    mkCardCarga();
+}
+
+// Carga de deuda = lo pagado a TODAS las deudas en el último mes cerrado ÷ ingreso.
+// Semáforo: < 30% sano, 30–40% atención, > 40% riesgo.
+function mkCardCarga() {
+  const ingreso = state.ingresoMensual || 0;
+  if (!ingreso) {
+    return `
+      <div class="resumen-card rc-acento-carga">
+        <div class="rc-acento-bar"></div>
+        <div class="rc-label">Carga de deuda</div>
+        <div class="rc-valor rc-valor-sm">Sin ingreso</div>
+        <div class="rc-sub">Configura tu ingreso en ⚙ Mis Cuentas</div>
+      </div>`;
+  }
+
+  // Último mes COMPLETO: se excluye el mes en curso (todavía no tiene todos sus pagos)
+  const { labels, total } = getPagosMensuales();
+  const d        = new Date();
+  const mesActual = _nombreMes(d.getFullYear(), d.getMonth());
+  let   i        = labels.length - 1;
+  if (i >= 0 && labels[i] === mesActual) i--;
+  const pagado = i >= 0 ? total[i]  : 0;
+  const mes    = i >= 0 ? labels[i] : '';
+  const pct    = (pagado / ingreso) * 100;
+  const nivel  = pct < 30 ? 'ok' : pct <= 40 ? 'warn' : 'risk';
+  const icono  = { ok: '🟢', warn: '🟡', risk: '🔴' }[nivel];
+
+  return `
+    <div class="resumen-card rc-acento-carga rc-carga-${nivel}">
+      <div class="rc-acento-bar"></div>
+      <div class="rc-label">Carga de deuda${mes ? ' · ' + mes : ''}</div>
+      <div class="rc-valor">${pct.toFixed(0)}% ${icono}</div>
+      <div class="rc-sub">${formatCOP(pagado)} de ${formatCOP(ingreso)}</div>
+    </div>`;
 }
 
 // ── Chart: evolución por período ─────────────────────────────────────────────
@@ -199,7 +310,7 @@ function renderChartEvolucion() {
 
   if (_chartEvolucion) { _chartEvolucion.destroy(); _chartEvolucion = null; }
 
-  const ctx = document.getElementById('chart-evolucion').getContext('2d');
+  const ctx = _ctx('chart-evolucion');
   _chartEvolucion = new Chart(ctx, {
     type: 'line',
     data: {
@@ -277,7 +388,7 @@ function renderChartEvolucion() {
 
 function renderChartRanking() {
   const lastIdx = state.periodos.length - 1;
-  const datos   = state.tarjetas
+  const datos   = tarjetasVisibles()
     .map(t => ({ nombre: t.nombre, tipo: t.tipo, saldo: getSaldo(lastIdx, t.id) }))
     .filter(d => d.saldo > 0)
     .sort((a, b) => b.saldo - a.saldo);
@@ -285,14 +396,13 @@ function renderChartRanking() {
   if (_chartRanking) { _chartRanking.destroy(); _chartRanking = null; }
 
   if (datos.length === 0) {
-    document.getElementById('chart-ranking').closest('.chart-canvas-wrap').innerHTML =
-      '<p class="chart-empty">Sin deudas registradas en el período actual.</p>';
+    _chartVacio('chart-ranking', '<p class="chart-empty">Sin deudas registradas en el período actual.</p>');
     return;
   }
 
   const colorMap = { TC: '#118DFF', CR: '#E66C37', OD: '#744EC2' };
 
-  const ctx = document.getElementById('chart-ranking').getContext('2d');
+  const ctx = _ctx('chart-ranking');
   _chartRanking = new Chart(ctx, {
     type: 'bar',
     data: {
@@ -339,14 +449,13 @@ function renderChartGastosTC() {
   if (_chartGastosTC) { _chartGastosTC.destroy(); _chartGastosTC = null; }
 
   if (datasets.length === 0) {
-    document.getElementById('chart-gastos-tc').closest('.chart-canvas-wrap').innerHTML =
-      '<p class="chart-empty">Aún no hay meses con movimientos para graficar.</p>';
+    _chartVacio('chart-gastos-tc', '<p class="chart-empty">Aún no hay meses con movimientos para graficar.</p>');
     return;
   }
 
   const total = labels.map((_, i) => datasets.reduce((sum, ds) => sum + ds.data[i], 0));
 
-  const ctx = document.getElementById('chart-gastos-tc').getContext('2d');
+  const ctx = _ctx('chart-gastos-tc');
   _chartGastosTC = new Chart(ctx, {
     data: {
       labels,
@@ -447,12 +556,11 @@ function renderChartPagos() {
   if (_chartPagos) { _chartPagos.destroy(); _chartPagos = null; }
 
   if (labels.length === 0) {
-    document.getElementById('chart-pagos').closest('.chart-canvas-wrap').innerHTML =
-      '<p class="chart-empty">Aún no hay meses con pagos registrados.</p>';
+    _chartVacio('chart-pagos', '<p class="chart-empty">Aún no hay meses con pagos registrados.</p>');
     return;
   }
 
-  const ctx = document.getElementById('chart-pagos').getContext('2d');
+  const ctx = _ctx('chart-pagos');
   _chartPagos = new Chart(ctx, {
     data: {
       labels,
@@ -550,6 +658,276 @@ function renderTablaPagos() {
     </tfoot>`;
 }
 
+// ── Chart: intereses mensuales de créditos (CR) ──────────────────────────────
+// Barras apiladas por crédito + línea con el total de intereses del mes.
+function renderChartInteresesCR() {
+  const { labels, datasets, intereses } = getInteresesMensualesCR();
+  if (_chartInteresesCR) { _chartInteresesCR.destroy(); _chartInteresesCR = null; }
+
+  if (datasets.length === 0) {
+    _chartVacio('chart-intereses-cr', '<p class="chart-empty">Aún no hay meses con intereses de créditos registrados.</p>');
+    return;
+  }
+
+  const ctx = _ctx('chart-intereses-cr');
+  _chartInteresesCR = new Chart(ctx, {
+    data: {
+      labels,
+      datasets: [
+        ...datasets.map(ds => ({ ...ds, type: 'bar', stack: 'intereses' })),
+        {
+          type: 'line',
+          label: 'Total intereses',
+          data: intereses,
+          borderColor: '#1A202C',
+          backgroundColor: 'rgba(26,32,44,0.06)',
+          borderWidth: 2.5,
+          tension: 0.35,
+          fill: false,
+          pointRadius: 5,
+        },
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: { font: { size: 11 }, padding: 12, boxWidth: 12 }
+        },
+        tooltip: {
+          callbacks: {
+            label: ctx => ` ${ctx.dataset.label}: ${formatCOP(ctx.parsed.y)}`
+          }
+        }
+      },
+      scales: {
+        x: { stacked: true },
+        y: {
+          stacked: true,
+          ticks: {
+            callback: v => {
+              if (v >= 1_000_000) return '$' + (v / 1_000_000).toFixed(1) + 'M';
+              if (v >= 1_000)     return '$' + (v / 1_000).toFixed(0) + 'K';
+              return '$' + v;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+// Tabla crédito × mes con los intereses de cada crédito y, al pie, el desglose
+// del pago a créditos: Pagado / Intereses / Abono a capital / % a intereses.
+function renderTablaInteresesCR() {
+  const tabla = document.getElementById('tabla-intereses-cr');
+  if (!tabla) return;
+
+  const { labels, datasets, intereses, pagado, capital } = getInteresesMensualesCR();
+
+  if (datasets.length === 0) {
+    tabla.innerHTML = '';
+    return;
+  }
+
+  const suma = arr => arr.reduce((a, b) => a + b, 0);
+  const pct  = (i, p) => p > 0 ? ((i / p) * 100).toFixed(1) + '%' : '—';
+  const totIntereses = suma(intereses);
+  const totPagado    = suma(pagado);
+
+  tabla.innerHTML = `
+    <thead>
+      <tr>
+        <th>Crédito</th>
+        ${labels.map(l => `<th class="td-r">${l}</th>`).join('')}
+        <th class="td-r">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${datasets.map(ds => `
+        <tr>
+          <td class="fw">${ds.label}</td>
+          ${ds.data.map(v => `<td class="td-r">${v ? formatCOP(v) : '—'}</td>`).join('')}
+          <td class="td-r fw">${formatCOP(suma(ds.data))}</td>
+        </tr>`).join('')}
+    </tbody>
+    <tfoot>
+      <tr class="tr-total">
+        <td>Total intereses</td>
+        ${intereses.map(v => `<td class="td-r">${formatCOP(v)}</td>`).join('')}
+        <td class="td-r">${formatCOP(totIntereses)}</td>
+      </tr>
+      <tr class="tr-desglose">
+        <td>Pagado a créditos</td>
+        ${pagado.map(v => `<td class="td-r">${formatCOP(v)}</td>`).join('')}
+        <td class="td-r">${formatCOP(totPagado)}</td>
+      </tr>
+      <tr class="tr-desglose">
+        <td>Abono a capital</td>
+        ${capital.map(v => `<td class="td-r">${formatCOP(v)}</td>`).join('')}
+        <td class="td-r">${formatCOP(totPagado - totIntereses)}</td>
+      </tr>
+      <tr class="tr-desglose">
+        <td>% del pago a intereses</td>
+        ${intereses.map((v, i) => `<td class="td-r">${pct(v, pagado[i])}</td>`).join('')}
+        <td class="td-r">${pct(totIntereses, totPagado)}</td>
+      </tr>
+    </tfoot>`;
+}
+
+// ── Plan de créditos: tasa real + fecha estimada de pago ─────────────────────
+
+// Claves "YYYY-MM" de un período
+function _claveMes(p) {
+  const [, mm, yyyy] = p.fecha.split('/').map(Number);
+  return { clave: `${yyyy}-${String(mm).padStart(2, '0')}`, anio: yyyy, mes: mm - 1 };
+}
+
+// Por crédito, agrupa por mes: interés del mes (getInteresCR sumado), saldo con el que
+// arrancó el mes (saldo del período anterior al primero del mes) y pagos del mes.
+// Se agrupa por mes porque puede haber varios cierres en el mismo mes.
+function _mesesCredito(tId) {
+  const meses = new Map();
+  state.periodos.forEach((p, idx) => {
+    if (!p.cerrado || p.esInicial) return;
+    const { clave } = _claveMes(p);
+    if (!meses.has(clave)) meses.set(clave, { clave, saldoBase: idx > 0 ? getSaldo(idx - 1, tId) : 0, interes: 0, pagos: 0 });
+    const m = meses.get(clave);
+    m.interes += getInteresCR(idx, tId);
+    m.pagos   += p.tarjetas[tId]?.pagos || 0;
+  });
+  return [...meses.values()].sort((a, b) => a.clave.localeCompare(b.clave));
+}
+
+// Simula mes a mes: saldo + interés − cuota, hasta llegar a 0 (máx. 50 años).
+function _simularPago(saldo, tasa, cuota) {
+  let meses = 0, intereses = 0;
+  while (saldo > 0 && meses < 600) {
+    const interes = saldo * tasa;
+    if (cuota <= interes) return { noBaja: true };
+    intereses += Math.min(interes, saldo + interes);
+    saldo      = saldo + interes - cuota;
+    meses++;
+  }
+  return { meses, intereses };
+}
+
+function getPlanCreditos() {
+  const cerrados = state.periodos.map((p, idx) => ({ p, idx })).filter(({ p }) => p.cerrado);
+  if (cerrados.length === 0) return [];
+  const ultimo = cerrados[cerrados.length - 1];
+  const base   = _claveMes(ultimo.p);
+
+  return tarjetasVisibles()
+    .filter(t => t.tipo === 'CR')
+    .map(t => {
+      const saldo = getSaldo(ultimo.idx, t.id);
+      if (saldo <= 0) return null;
+
+      const meses = _mesesCredito(t.id);
+
+      // Tasa mensual: promedio de los últimos 3 meses con interés registrado
+      const conInteres = meses.filter(m => m.interes > 0 && m.saldoBase > 0).slice(-3);
+      const tasa = conInteres.length
+        ? conInteres.reduce((s, m) => s + m.interes / m.saldoBase, 0) / conInteres.length
+        : null;
+
+      // Cuota: la configurada en Mis Cuentas, si no el promedio pagado (últimos 3 meses con pago)
+      const conPago     = meses.filter(m => m.pagos > 0).slice(-3);
+      const cuotaPromed = conPago.length ? conPago.reduce((s, m) => s + m.pagos, 0) / conPago.length : 0;
+      const cuota       = t.valorCuota || cuotaPromed;
+      const cuotaFuente = t.valorCuota ? 'config' : (cuotaPromed ? 'promedio' : null);
+
+      let sim = null;
+      if (cuota > 0) sim = _simularPago(saldo, tasa || 0, cuota);
+
+      let fin = null;
+      if (sim && !sim.noBaja) fin = new Date(base.anio, base.mes + sim.meses, 1);
+
+      return {
+        nombre: t.nombre, saldo, tasa,
+        tasaEA: tasa !== null ? Math.pow(1 + tasa, 12) - 1 : null,
+        cuota, cuotaFuente, sim, fin,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => (b.tasa ?? -1) - (a.tasa ?? -1));
+}
+
+function renderTablaPlanCR() {
+  const tabla = document.getElementById('tabla-plan-cr');
+  const nota  = document.getElementById('plan-cr-nota');
+  if (!tabla) return;
+
+  const plan = getPlanCreditos();
+  if (plan.length === 0) {
+    tabla.innerHTML = '<tbody><tr><td class="chart-empty">No tienes créditos activos con saldo.</td></tr></tbody>';
+    nota.textContent = '';
+    return;
+  }
+
+  const pct      = v => v === null ? '—' : (v * 100).toFixed(1).replace('.', ',') + '%';
+  const mesTxt   = d => _nombreMes(d.getFullYear(), d.getMonth());
+  const masCara  = plan.find(c => c.tasa !== null);
+
+  const filas = plan.map(c => {
+    let terminas, porPagar;
+    if (!c.cuota)            { terminas = '<span class="plan-aviso">Sin cuota</span>'; porPagar = '—'; }
+    else if (c.sim.noBaja)   { terminas = '<span class="plan-alerta">⚠ No baja con esta cuota</span>'; porPagar = '—'; }
+    else {
+      terminas = `${mesTxt(c.fin)} <span class="plan-meses">(${c.sim.meses} m)</span>`;
+      porPagar = c.tasa === null ? '—' : formatCOP(Math.round(c.sim.intereses));
+    }
+    const fuente = c.cuotaFuente === 'promedio' ? ' <span class="plan-meses" title="Promedio pagado — configura la cuota en Mis Cuentas">*</span>' : '';
+    return `
+      <tr>
+        <td class="fw">${c.nombre}${c === masCara ? ' <span class="plan-badge" title="Tasa más alta: conviene abonar extra aquí primero">🔥 Más cara</span>' : ''}</td>
+        <td class="td-r">${formatCOP(c.saldo)}</td>
+        <td class="td-r">${pct(c.tasa)}</td>
+        <td class="td-r">${pct(c.tasaEA)}</td>
+        <td class="td-r">${c.cuota ? formatCOP(Math.round(c.cuota)) + fuente : '—'}</td>
+        <td class="td-r">${terminas}</td>
+        <td class="td-r">${porPagar}</td>
+      </tr>`;
+  }).join('');
+
+  // Pie: fecha en que quedas libre de créditos (el último en terminar) + intereses totales
+  const proyectables = plan.filter(c => c.fin);
+  const todosProyectan = proyectables.length === plan.length;
+  const libre   = proyectables.length ? new Date(Math.max(...proyectables.map(c => c.fin.getTime()))) : null;
+  const totInt  = proyectables.reduce((s, c) => s + (c.tasa !== null ? c.sim.intereses : 0), 0);
+  const totSaldo = plan.reduce((s, c) => s + c.saldo, 0);
+
+  tabla.innerHTML = `
+    <thead>
+      <tr>
+        <th>Crédito</th>
+        <th class="td-r">Saldo actual</th>
+        <th class="td-r">Tasa mensual</th>
+        <th class="td-r">Tasa EA</th>
+        <th class="td-r">Cuota</th>
+        <th class="td-r">Terminas en</th>
+        <th class="td-r">Intereses por pagar</th>
+      </tr>
+    </thead>
+    <tbody>${filas}</tbody>
+    <tfoot>
+      <tr class="tr-total">
+        <td>Libre de créditos</td>
+        <td class="td-r">${formatCOP(totSaldo)}</td>
+        <td></td><td></td><td></td>
+        <td class="td-r">${libre && todosProyectan ? mesTxt(libre) : '—'}</td>
+        <td class="td-r">${formatCOP(Math.round(totInt))}</td>
+      </tr>
+    </tfoot>`;
+
+  nota.textContent =
+    'Tasa = promedio de los últimos 3 meses (interés ÷ saldo con que arrancó el mes). ' +
+    'La fecha supone que sigues pagando la misma cuota. * = cuota estimada con tu promedio pagado.';
+}
+
 // ── Tabla de variación ───────────────────────────────────────────────────────
 
 function renderTablaVariacion() {
@@ -557,7 +935,7 @@ function renderTablaVariacion() {
   const lastIdx  = cerrados[cerrados.length - 1]._idx;
   const prevIdx  = cerrados.length > 1 ? cerrados[cerrados.length - 2]._idx : null;
 
-  const filas = state.tarjetas.map(t => {
+  const filas = tarjetasVisibles().map(t => {
     const saldoActual = getSaldo(lastIdx, t.id);
     const saldoPrev   = prevIdx !== null ? getSaldo(prevIdx, t.id) : null;
     const variacion   = saldoPrev !== null ? saldoActual - saldoPrev : null;

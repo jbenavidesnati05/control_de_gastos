@@ -25,6 +25,12 @@ function formatMiles(n) {
   return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+// Cuentas visibles en la tabla (las ocultas siguen sumando en los totales,
+// solo dejan de mostrarse porque ya se pagaron o se cancelaron)
+function tarjetasVisibles() {
+  return state.tarjetas.filter(t => !t.oculta);
+}
+
 function fijarCelda(id, valor) {
   const el = document.getElementById(id);
   if (el) el.textContent = formatCOP(valor);
@@ -245,7 +251,7 @@ function renderPeriodoInicial(p, idx, tbody) {
   tdE.textContent = 'Saldo Inicial';
   tr.appendChild(tdE);
 
-  state.tarjetas.forEach(t => {
+  tarjetasVisibles().forEach(t => {
     const td = mkTd('col-valor');
     if (!p.cerrado) {
       td.appendChild(mkInput(p.tarjetas[t.id]?.saldoInicial || 0, v => {
@@ -284,7 +290,7 @@ function renderPeriodoNormal(p, idx, tbody) {
     tdE.textContent = fila.label;
     tr.appendChild(tdE);
 
-    state.tarjetas.forEach(t => {
+    tarjetasVisibles().forEach(t => {
       const td = mkTd('col-valor');
 
       if (fila.calculado) {
@@ -322,7 +328,7 @@ function renderPeriodo(p, idx) {
     const trInd = document.createElement('tr');
     trInd.className = 'fila-indicador';
     const td = document.createElement('td');
-    td.colSpan = state.tarjetas.length + 6;
+    td.colSpan = tarjetasVisibles().length + 6;
     td.innerHTML = '<span class="badge-activo">● Período activo</span>';
     trInd.appendChild(td);
     tbody.appendChild(trInd);
@@ -334,7 +340,7 @@ function renderPeriodo(p, idx) {
   const trSep = document.createElement('tr');
   trSep.className = 'fila-separador';
   const tdSep = document.createElement('td');
-  tdSep.colSpan = state.tarjetas.length + 6;
+  tdSep.colSpan = tarjetasVisibles().length + 6;
   trSep.appendChild(tdSep);
   tbody.appendChild(trSep);
 }
@@ -369,7 +375,7 @@ function renderAcordeonPeriodo(p, idx, contenedor) {
   body.className = 'ac-body' + (!p.cerrado ? ' ac-open' : '');
 
   // Filas por tarjeta
-  state.tarjetas.forEach(t => {
+  tarjetasVisibles().forEach(t => {
     const tData   = p.tarjetas[t.id] || {};
     const saldo   = getSaldo(idx, t.id);
     const gastos  = getGastos(idx, t.id);
@@ -485,7 +491,7 @@ function renderHeader() {
     tr.appendChild(th);
   });
 
-  state.tarjetas.forEach(t => {
+  tarjetasVisibles().forEach(t => {
     const th = document.createElement('th');
     th.textContent = t.nombre;
     tr.appendChild(th);
@@ -515,7 +521,7 @@ function rerenderTabla() {
   const total   = state.periodos.length;
   const VISIBLE = 3;
   const desde   = (!_mostrarTodosP && total > VISIBLE) ? total - VISIBLE : 0;
-  const cols    = state.tarjetas.length + 6;
+  const cols    = tarjetasVisibles().length + 6;
 
   if (desde > 0) {
     const tr = document.createElement('tr');
@@ -593,8 +599,11 @@ async function limpiarDatos() {
 let _nombresSnapshot = [];
 
 function abrirModal() {
-  _nombresSnapshot = state.tarjetas.map(t => ({ id: t.id, nombre: t.nombre, diaPago: t.diaPago, valorCuota: t.valorCuota }));
+  _nombresSnapshot = state.tarjetas.map(t => ({ id: t.id, nombre: t.nombre, diaPago: t.diaPago, valorCuota: t.valorCuota, oculta: !!t.oculta }));
   renderListaColumnas();
+  const inputIng = document.getElementById('input-ingreso');
+  inputIng.value = state.ingresoMensual ? formatCOP(state.ingresoMensual) : '';
+  if (window.iaRefrescarModal) iaRefrescarModal();
   verificarCambiosModal();
   document.getElementById('modal-overlay').classList.remove('hidden');
 }
@@ -607,6 +616,7 @@ function cerrarModal(guardar = false) {
         t.nombre = snap.nombre;
         if (snap.diaPago)    t.diaPago    = snap.diaPago;    else delete t.diaPago;
         if (snap.valorCuota) t.valorCuota = snap.valorCuota; else delete t.valorCuota;
+        if (snap.oculta)     t.oculta     = true;            else delete t.oculta;
       }
     });
   }
@@ -623,13 +633,24 @@ function verificarCambiosModal() {
     const diaCambio    = inputD && (inputD.value || '') !== String(snap.diaPago || '');
     const cuotaActual  = inputC ? (parseInt(inputC.value.replace(/[^\d]/g, ''), 10) || 0) : 0;
     const cuotaCambio  = inputC && cuotaActual !== (snap.valorCuota || 0);
-    return nombreCambio || diaCambio || cuotaCambio;
+    const t            = state.tarjetas.find(x => x.id === snap.id);
+    const ocultaCambio = t && !!t.oculta !== snap.oculta;
+    return nombreCambio || diaCambio || cuotaCambio || ocultaCambio;
   });
+  const inputIng      = document.getElementById('input-ingreso');
+  const ingresoCambio = inputIng && leerNumero(inputIng.value) !== (state.ingresoMensual || 0);
   const btn = document.getElementById('modal-guardar');
-  if (btn) btn.disabled = !hayCambios;
+  if (btn) btn.disabled = !(hayCambios || ingresoCambio);
+}
+
+function leerNumero(txt) {
+  return parseInt(String(txt).replace(/[^\d]/g, ''), 10) || 0;
 }
 
 function guardarCambiosModal() {
+  const ingreso = leerNumero(document.getElementById('input-ingreso').value);
+  if (ingreso > 0) state.ingresoMensual = ingreso; else delete state.ingresoMensual;
+
   state.tarjetas.forEach(t => {
     const inputN = document.getElementById(`input-col-${t.id}`);
     if (inputN) {
@@ -675,7 +696,7 @@ function renderListaColumnas() {
 
     cols.forEach(t => {
       const li = document.createElement('li');
-      li.className = 'col-item';
+      li.className = 'col-item' + (t.oculta ? ' col-item-oculta' : '');
 
       // Nombre (ocupa el espacio disponible)
       const inputNombre = document.createElement('input');
@@ -733,6 +754,26 @@ function renderListaColumnas() {
         lblCuota.appendChild(inputCuota);
         li.appendChild(lblCuota);
       }
+
+      // Ocultar / Mostrar — no borra datos, solo la quita de la vista
+      const btnOcultar = document.createElement('button');
+      btnOcultar.className = 'btn-ocultar-col';
+      const pintarOcultar = () => {
+        btnOcultar.innerHTML = t.oculta
+          ? '<i class="fa-solid fa-eye"></i> Mostrar'
+          : '<i class="fa-solid fa-eye-slash"></i> Ocultar';
+        btnOcultar.title = t.oculta
+          ? 'Volver a mostrar esta cuenta en la tabla'
+          : 'Ocultar de la tabla (ej: crédito pagado o tarjeta cancelada). No borra datos.';
+        li.classList.toggle('col-item-oculta', !!t.oculta);
+      };
+      btnOcultar.addEventListener('click', () => {
+        if (t.oculta) delete t.oculta; else t.oculta = true;
+        pintarOcultar();
+        verificarCambiosModal();
+      });
+      pintarOcultar();
+      li.appendChild(btnOcultar);
 
       // Eliminar (al final de la línea)
       const btnEliminar = document.createElement('button');
@@ -816,6 +857,9 @@ async function initApp(uid) {
   renderHeader();
   rerenderTabla();
   initAnalisis();
+  if (window.initIA) initIA();
+  if (window.initIAAnalisis) initIAAnalisis();
+  if (window.initIAAnalizar) initIAAnalizar();
   if (window.actualizarNotificaciones) actualizarNotificaciones();
 
   // Eventos — solo se registran una vez
@@ -829,6 +873,24 @@ async function initApp(uid) {
     document.getElementById('modal-cancelar').addEventListener('click', () => cerrarModal(false));
     document.getElementById('modal-guardar').addEventListener('click', guardarCambiosModal);
     document.getElementById('btn-agregar-col').addEventListener('click', agregarColumna);
+
+    // Ingreso mensual: miles al escribir, formato moneda al salir
+    const inputIng = document.getElementById('input-ingreso');
+    inputIng.addEventListener('focus', () => {
+      const num = leerNumero(inputIng.value);
+      inputIng.value = num ? formatMiles(num) : '';
+      inputIng.select();
+    });
+    inputIng.addEventListener('input', () => {
+      const num = leerNumero(inputIng.value);
+      inputIng.value = num ? formatMiles(num) : '';
+      verificarCambiosModal();
+    });
+    inputIng.addEventListener('blur', () => {
+      const num = leerNumero(inputIng.value);
+      inputIng.value = num ? formatCOP(num) : '';
+    });
+    inputIng.addEventListener('keydown', e => { if (e.key === 'Enter') inputIng.blur(); });
 
     document.getElementById('modal-overlay').addEventListener('click', e => {
       if (e.target === document.getElementById('modal-overlay')) cerrarModal(false);
