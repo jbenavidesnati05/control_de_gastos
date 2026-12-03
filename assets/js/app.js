@@ -89,10 +89,113 @@ function iniciarNuevo() {
 
 // ── Calculos ─────────────────────────────────────────────────────────────────
 
-// Si no se ingresó deudaActual (es 0), hereda el saldo del periodo anterior
+// ── Créditos con débito automático (descuento de nómina) ─────────────────────
+// Un crédito (CR) puede tener: tasa (mensual o anual), número de cuotas pactadas,
+// valor de la cuota y un débito automático (semanal / quincenal / mensual) desde
+// una fecha. Los descuentos ocurren solos: la app los cuenta en cada período,
+// cierre o no el usuario. Lo que se escribe en "Pagos" es el abono adicional.
+
+const DEBITO_FRECUENCIAS = { semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual' };
+// Cuotas por mes según frecuencia (para proyectar en meses)
+const DEBITO_POR_MES     = { semanal: 52 / 12, quincenal: 26 / 12, mensual: 1 };
+
+function _fechaDate(fecha) {               // 'dd/mm/yyyy' -> Date (00:00)
+  const [d, m, y] = fecha.split('/').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function _isoDate(iso) {                   // 'yyyy-mm-dd' -> Date (00:00)
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function _hoyDate() {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function _tarjeta(tId) { return state.tarjetas.find(t => t.id === tId); }
+
+// Tasa mensual efectiva (decimal) a partir de lo configurado
+function tasaMensual(t) {
+  if (!t?.tasa) return 0;
+  const r = t.tasa / 100;
+  return t.tasaTipo === 'anual' ? Math.pow(1 + r, 1 / 12) - 1 : r;
+}
+
+function tieneDebito(t) {
+  return !!(t && t.tipo === 'CR' && t.debito?.frecuencia && t.debito?.desde && t.valorCuota > 0);
+}
+
+// Fecha del k-ésimo descuento (k = 0 es el primero)
+function _fechaDebito(t, k) {
+  const ini = _isoDate(t.debito.desde);
+  const f   = t.debito.frecuencia;
+  if (f === 'semanal')   return new Date(ini.getFullYear(), ini.getMonth(), ini.getDate() + 7 * k);
+  if (f === 'quincenal') return new Date(ini.getFullYear(), ini.getMonth(), ini.getDate() + 14 * k);
+  const ultimoDia = new Date(ini.getFullYear(), ini.getMonth() + k + 1, 0).getDate();
+  return new Date(ini.getFullYear(), ini.getMonth() + k, Math.min(ini.getDate(), ultimoDia));
+}
+
+// Fechas de descuento en (desdeExcl, hastaIncl], sin pasar del número de cuotas
+function fechasDebito(t, desdeExcl, hastaIncl) {
+  const out = [];
+  if (!tieneDebito(t)) return out;
+  const max = t.numCuotas || 2000;
+  for (let k = 0; k < max; k++) {
+    const d = _fechaDebito(t, k);
+    if (d > hastaIncl) break;
+    if (!desdeExcl || d > desdeExcl) out.push(d);
+  }
+  return out;
+}
+
+// Rango de fechas que cubre un período: (cierre anterior, cierre actual o hoy]
+function _rangoPeriodo(idx) {
+  const p = state.periodos[idx];
+  return {
+    desde: _fechaDate(state.periodos[idx - 1].fecha),
+    hasta: p.cerrado ? _fechaDate(p.fecha) : _hoyDate(),
+  };
+}
+
+// Total descontado automáticamente en un período
+function getDebitoAuto(idx, tId) {
+  const p = state.periodos[idx];
+  if (idx === 0 || p.esInicial) return 0;
+  const t = _tarjeta(tId);
+  if (!tieneDebito(t)) return 0;
+  const { desde, hasta } = _rangoPeriodo(idx);
+  return fechasDebito(t, desde, hasta).length * t.valorCuota;
+}
+
+// Pagos del período = abono/pago escrito + descuentos automáticos
+function getPagos(idx, tId) {
+  const p = state.periodos[idx];
+  if (p.esInicial) return 0;
+  return (p.tarjetas[tId]?.pagos || 0) + getDebitoAuto(idx, tId);
+}
+
+// Deuda calculada para créditos con débito: saldo anterior + interés de los días
+function _deudaAuto(idx, tId, saldoPrev) {
+  const t = _tarjeta(tId);
+  if (!tieneDebito(t) || saldoPrev <= 0) return null;
+  const i = tasaMensual(t);
+  if (!i) return null;
+  const { desde, hasta } = _rangoPeriodo(idx);
+  const dias = Math.max(0, (hasta - desde) / 86400000);
+  return Math.round(saldoPrev * Math.pow(1 + i, dias / 30.4375));
+}
+
+// Si no se ingresó deudaActual (es 0), hereda el saldo del periodo anterior.
+// En créditos con débito automático y tasa, le suma el interés de los días.
 function getDeudaEfectiva(idx, tId) {
   const da = state.periodos[idx].tarjetas[tId]?.deudaActual || 0;
-  if (da === 0 && idx > 0) return getSaldo(idx - 1, tId);
+  if (da === 0 && idx > 0) {
+    const prev = getSaldo(idx - 1, tId);
+    const auto = _deudaAuto(idx, tId, prev);
+    return auto !== null ? auto : prev;
+  }
   return da;
 }
 
@@ -102,7 +205,7 @@ function getDeudaEfectiva(idx, tId) {
 function getSaldo(idx, tId) {
   const p = state.periodos[idx];
   if (p.esInicial) return p.tarjetas[tId]?.saldoInicial || 0;
-  return getDeudaEfectiva(idx, tId) - (p.tarjetas[tId]?.pagos || 0);
+  return getDeudaEfectiva(idx, tId) - getPagos(idx, tId);
 }
 
 // Gastos = Deuda Efectiva - Saldo del periodo anterior
@@ -121,6 +224,7 @@ function sumaTotal(idx, tipo, campo) {
       if (campo === 'gastos')      return sum + getGastos(idx, t.id);
       if (campo === 'saldo')       return sum + getSaldo(idx, t.id);
       if (campo === 'deudaActual') return sum + getDeudaEfectiva(idx, t.id);
+      if (campo === 'pagos')       return sum + getPagos(idx, t.id);
       return sum + (state.periodos[idx].tarjetas[t.id]?.[campo] || 0);
     }, 0);
 }
@@ -298,6 +402,45 @@ function renderPeriodoNormal(p, idx, tbody) {
         td.id = `${fila.prefijo}c_${p.id}_${t.id}`;
         td.textContent = formatCOP(valor);
 
+      } else if (tieneDebito(t) && fila.key === 'pagos') {
+        // Descuento automático (fijo, no editable) + abono opcional
+        const deb = getDebitoAuto(idx, t.id);
+        const lock = document.createElement('div');
+        lock.className = 'celda-debito';
+        lock.title     = 'Descuento automático: ocurre aunque no cierres el período';
+        lock.textContent = `🔒 ${formatCOP(deb)}`;
+        td.appendChild(lock);
+        if (!p.cerrado) {
+          const inp = mkInput(p.tarjetas[t.id]?.pagos || 0, v => {
+            p.tarjetas[t.id].pagos = v;
+            guardar();
+            actualizarCeldas(p.id);
+          });
+          inp.placeholder = '+ abono';
+          td.appendChild(inp);
+        } else if (p.tarjetas[t.id]?.pagos) {
+          const ab = document.createElement('div');
+          ab.className   = 'celda-abono';
+          ab.textContent = `+ ${formatCOP(p.tarjetas[t.id].pagos)} abono`;
+          td.appendChild(ab);
+        }
+
+      } else if (tieneDebito(t) && fila.key === 'deudaActual') {
+        // Se calcula sola con la tasa; se puede corregir escribiendo el valor del extracto
+        if (!p.cerrado) {
+          const inp = mkInput(p.tarjetas[t.id]?.deudaActual || 0, v => {
+            p.tarjetas[t.id].deudaActual = v;
+            guardar();
+            actualizarCeldas(p.id);
+          });
+          inp.placeholder = `${formatCOP(getDeudaEfectiva(idx, t.id))} auto`;
+          inp.title = 'Calculada con la tasa. Escribe el valor del extracto para corregirla.';
+          td.appendChild(inp);
+        } else {
+          td.textContent = formatCOP(getDeudaEfectiva(idx, t.id));
+          if (!p.tarjetas[t.id]?.deudaActual) td.classList.add('celda-auto');
+        }
+
       } else if (!p.cerrado) {
         td.appendChild(mkInput(p.tarjetas[t.id]?.[fila.key] || 0, v => {
           p.tarjetas[t.id][fila.key] = v;
@@ -379,6 +522,7 @@ function renderAcordeonPeriodo(p, idx, contenedor) {
     const tData   = p.tarjetas[t.id] || {};
     const saldo   = getSaldo(idx, t.id);
     const gastos  = getGastos(idx, t.id);
+    const debAuto = esInicial ? 0 : getDebitoAuto(idx, t.id);
 
     const row = document.createElement('div');
     row.className = 'ac-row';
@@ -402,7 +546,7 @@ function renderAcordeonPeriodo(p, idx, contenedor) {
             <span class="ac-val ac-gastos">${formatCOP(gastos)}</span>
           </div>
           <div class="ac-fila-val">
-            <span class="ac-etiq">Pagos</span>
+            <span class="ac-etiq">${tieneDebito(t) ? `Abono <span class="ac-lock">🔒 ${formatCOP(debAuto)}</span>` : 'Pagos'}</span>
             ${!p.cerrado
               ? `<input type="text" class="ac-input" data-campo="pagos" data-tid="${t.id}" data-pid="${p.id}" value="${tData.pagos ? formatCOP(tData.pagos) : ''}">`
               : `<span class="ac-val">${formatCOP(tData.pagos || 0)}</span>`}
@@ -599,12 +743,17 @@ async function limpiarDatos() {
 let _nombresSnapshot = [];
 
 function abrirModal() {
-  _nombresSnapshot = state.tarjetas.map(t => ({ id: t.id, nombre: t.nombre, diaPago: t.diaPago, valorCuota: t.valorCuota, oculta: !!t.oculta }));
-  renderListaColumnas();
-  const inputIng = document.getElementById('input-ingreso');
-  inputIng.value = state.ingresoMensual ? formatCOP(state.ingresoMensual) : '';
-  if (window.iaRefrescarModal) iaRefrescarModal();
-  verificarCambiosModal();
+  // El modal se abre siempre; si algo falla al llenarlo, queda registrado en consola
+  try {
+    _nombresSnapshot = state.tarjetas.map(t => ({ id: t.id, nombre: t.nombre, diaPago: t.diaPago, valorCuota: t.valorCuota, oculta: !!t.oculta, cfg: JSON.stringify(_cfgCredito(t)) }));
+    renderListaColumnas();
+    const inputIng = document.getElementById('input-ingreso');
+    inputIng.value = state.ingresoMensual ? formatCOP(state.ingresoMensual) : '';
+    if (window.iaRefrescarModal) iaRefrescarModal();
+    verificarCambiosModal();
+  } catch (err) {
+    console.error('Error al abrir Mis Cuentas:', err);
+  }
   document.getElementById('modal-overlay').classList.remove('hidden');
 }
 
@@ -635,7 +784,9 @@ function verificarCambiosModal() {
     const cuotaCambio  = inputC && cuotaActual !== (snap.valorCuota || 0);
     const t            = state.tarjetas.find(x => x.id === snap.id);
     const ocultaCambio = t && !!t.oculta !== snap.oculta;
-    return nombreCambio || diaCambio || cuotaCambio || ocultaCambio;
+    const cfgLeida     = _leerCfgCredito(snap.id);
+    const cfgCambio    = cfgLeida && JSON.stringify(cfgLeida) !== snap.cfg;
+    return nombreCambio || diaCambio || cuotaCambio || ocultaCambio || cfgCambio;
   });
   const inputIng      = document.getElementById('input-ingreso');
   const ingresoCambio = inputIng && leerNumero(inputIng.value) !== (state.ingresoMensual || 0);
@@ -645,6 +796,39 @@ function verificarCambiosModal() {
 
 function leerNumero(txt) {
   return parseInt(String(txt).replace(/[^\d]/g, ''), 10) || 0;
+}
+
+// Configuración pactada de un crédito (tasa, cuotas, débito) en forma normalizada
+function _cfgCredito(t) {
+  return {
+    tasa:       t.tasa || 0,
+    tasaTipo:   t.tasa ? (t.tasaTipo || 'mensual') : '',
+    numCuotas:  t.numCuotas || 0,
+    frecuencia: t.debito?.frecuencia || '',
+    desde:      t.debito?.desde || '',
+  };
+}
+
+// Lee los campos del modal para un crédito (null si no es crédito)
+function _leerCfgCredito(tId) {
+  const tasaEl = document.getElementById(`input-tasa-${tId}`);
+  if (!tasaEl) return null;
+  const tasa = parseFloat(String(tasaEl.value).replace(',', '.')) || 0;
+  const frecuencia = document.getElementById(`input-frec-${tId}`).value;
+  return {
+    tasa,
+    tasaTipo:   tasa ? document.getElementById(`input-tasatipo-${tId}`).value : '',
+    numCuotas:  parseInt(document.getElementById(`input-ncuotas-${tId}`).value, 10) || 0,
+    frecuencia,
+    desde:      frecuencia ? document.getElementById(`input-desde-${tId}`).value : '',
+  };
+}
+
+function _aplicarCfgCredito(t, c) {
+  if (c.tasa > 0) { t.tasa = c.tasa; t.tasaTipo = c.tasaTipo; } else { delete t.tasa; delete t.tasaTipo; }
+  if (c.numCuotas > 0) t.numCuotas = c.numCuotas; else delete t.numCuotas;
+  if (c.frecuencia && c.desde) t.debito = { frecuencia: c.frecuencia, desde: c.desde };
+  else delete t.debito;
 }
 
 function guardarCambiosModal() {
@@ -667,6 +851,8 @@ function guardarCambiosModal() {
       const cuota = parseInt(inputC.value.replace(/[^\d]/g, ''), 10) || 0;
       if (cuota > 0) t.valorCuota = cuota; else delete t.valorCuota;
     }
+    const cfg = _leerCfgCredito(t.id);
+    if (cfg) _aplicarCfgCredito(t, cfg);
   });
   guardar();
   renderHeader();
@@ -723,7 +909,7 @@ function renderListaColumnas() {
       if (esCuota) {
         const lblCuota = document.createElement('label');
         lblCuota.className = 'col-item-label';
-        lblCuota.innerHTML = '<span>Cuota mensual</span>';
+        lblCuota.innerHTML = `<span>${tipo === 'CR' ? 'Valor cuota' : 'Cuota mensual'}</span>`;
 
         const inputCuota = document.createElement('input');
         inputCuota.type        = 'text';
@@ -754,6 +940,9 @@ function renderListaColumnas() {
         lblCuota.appendChild(inputCuota);
         li.appendChild(lblCuota);
       }
+
+      // Créditos: tasa, número de cuotas y débito automático (nueva línea)
+      if (tipo === 'CR') li.appendChild(mkConfigCredito(t));
 
       // Ocultar / Mostrar — no borra datos, solo la quita de la vista
       const btnOcultar = document.createElement('button');
@@ -789,6 +978,69 @@ function renderListaColumnas() {
       lista.appendChild(li);
     });
   });
+}
+
+function mkConfigCredito(t) {
+  const c   = _cfgCredito(t);
+  const box = document.createElement('div');
+  box.className = 'credito-config';
+  box.innerHTML = `
+    <label class="col-item-label"><span>Tasa %</span>
+      <span class="cfg-tasa">
+        <input id="input-tasa-${t.id}" class="input-meta" type="text" inputmode="decimal" placeholder="1,8" value="${c.tasa ? String(c.tasa).replace('.', ',') : ''}">
+        <select id="input-tasatipo-${t.id}" class="input-meta-select">
+          <option value="mensual" ${c.tasaTipo !== 'anual' ? 'selected' : ''}>Mensual</option>
+          <option value="anual"   ${c.tasaTipo === 'anual' ? 'selected' : ''}>Anual (EA)</option>
+        </select>
+      </span>
+    </label>
+    <label class="col-item-label"><span>N.º cuotas</span>
+      <input id="input-ncuotas-${t.id}" class="input-meta" type="number" min="1" placeholder="48" value="${c.numCuotas || ''}">
+    </label>
+    <label class="col-item-label"><span>Débito automático</span>
+      <select id="input-frec-${t.id}" class="input-meta-select">
+        <option value="">No</option>
+        ${Object.entries(DEBITO_FRECUENCIAS).map(([k, v]) => `<option value="${k}" ${c.frecuencia === k ? 'selected' : ''}>${v}</option>`).join('')}
+      </select>
+    </label>
+    <label class="col-item-label cfg-desde ${c.frecuencia ? '' : 'hidden'}"><span>Primer descuento</span>
+      <input id="input-desde-${t.id}" class="input-meta input-meta-fecha" type="date" value="${c.desde}">
+    </label>
+    ${tieneDebito(t) ? '<button type="button" class="btn-link cfg-mov">📜 Movimientos</button>' : ''}`;
+
+  const frec = box.querySelector(`#input-frec-${t.id}`);
+  frec.addEventListener('change', () => {
+    box.querySelector('.cfg-desde').classList.toggle('hidden', !frec.value);
+    verificarCambiosModal();
+  });
+  box.querySelectorAll('input, select').forEach(el => {
+    el.addEventListener('input',  verificarCambiosModal);
+    el.addEventListener('change', verificarCambiosModal);
+  });
+  box.querySelector('.cfg-mov')?.addEventListener('click', () => verMovimientosCredito(t.id));
+  return box;
+}
+
+// Historial de un crédito con débito: descuentos (🔒) y abonos (★), más recientes primero
+function verMovimientosCredito(tId) {
+  const t = _tarjeta(tId);
+  if (!tieneDebito(t)) return;
+  const movs = fechasDebito(t, null, _hoyDate()).map(d => ({ d, txt: 'Descuento automático', v: t.valorCuota, lock: true }));
+  state.periodos.forEach(p => {
+    if (!p.esInicial && p.tarjetas[tId]?.pagos) movs.push({ d: _fechaDate(p.fecha), txt: 'Abono', v: p.tarjetas[tId].pagos });
+  });
+  movs.sort((a, b) => b.d - a.d);
+
+  const fmt = d => d.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const totalDeb = movs.filter(m => m.lock).length;
+  const resto    = t.numCuotas ? Math.max(0, t.numCuotas - totalDeb) : null;
+  const filas = movs.slice(0, 40).map(m =>
+    `<tr><td>${m.lock ? '🔒' : '★'} ${fmt(m.d)}</td><td>${m.txt}</td><td style="text-align:right">${formatCOP(m.v)}</td></tr>`).join('');
+
+  dlgAlert(`Movimientos · ${t.nombre}`, `
+    <p style="margin-bottom:8px">${totalDeb} descuento(s) de ${formatCOP(t.valorCuota)} (${DEBITO_FRECUENCIAS[t.debito.frecuencia].toLowerCase()})${resto !== null ? ` · faltan ${resto} de ${t.numCuotas} cuotas` : ''}</p>
+    ${movs.length ? `<table class="tabla-mov">${filas}</table>` : '<p>Aún no hay descuentos.</p>'}
+    ${movs.length > 40 ? '<p style="margin-top:6px;font-size:12px">Se muestran los 40 más recientes.</p>' : ''}`, 'info');
 }
 
 async function agregarColumna() {
@@ -854,14 +1106,25 @@ async function initApp(uid) {
   const tieneDatos = await cargar();
   if (!tieneDatos) iniciarNuevo();
 
-  renderHeader();
-  rerenderTabla();
-  initAnalisis();
-  if (window.initIA) initIA();
-  if (window.initIAAnalisis) initIAAnalisis();
-  if (window.initIAAnalizar) initIAAnalizar();
-  if (window.actualizarNotificaciones) actualizarNotificaciones();
+  // Eventos primero: si algún render falla, los botones siguen funcionando
+  registrarEventos();
 
+  // Cada paso aislado: un error en uno no detiene los demás
+  const pasos = [
+    ['renderHeader',  () => renderHeader()],
+    ['rerenderTabla', () => rerenderTabla()],
+    ['initAnalisis',  () => initAnalisis()],
+    ['initIA',        () => window.initIA && initIA()],
+    ['initIAAnalisis',() => window.initIAAnalisis && initIAAnalisis()],
+    ['initIAAnalizar',() => window.initIAAnalizar && initIAAnalizar()],
+    ['notificaciones',() => window.actualizarNotificaciones && actualizarNotificaciones()],
+  ];
+  pasos.forEach(([nombre, fn]) => {
+    try { fn(); } catch (err) { console.error(`Error en ${nombre}:`, err); }
+  });
+}
+
+function registrarEventos() {
   // Eventos — solo se registran una vez
   if (!window._eventosRegistrados) {
     window._eventosRegistrados = true;

@@ -167,7 +167,7 @@ function iaArmarDatos() {
   // Valores de una cuenta en un mes
   const valoresMes = (t, m) => {
     const ultimo = m.idxs[m.idxs.length - 1];
-    const pagos  = m.idxs.reduce((s, i) => s + (state.periodos[i].tarjetas[t.id]?.pagos || 0), 0);
+    const pagos  = m.idxs.reduce((s, i) => s + getPagos(i, t.id), 0);
     const base   = { saldo_fin_mes: _iaRedondear(getSaldo(ultimo, t.id)), pagos: _iaRedondear(pagos) };
     if (t.tipo === 'CR') base.intereses = _iaRedondear(m.idxs.reduce((s, i) => s + getInteresCR(i, t.id), 0));
     else                 base.gastos    = _iaRedondear(m.idxs.reduce((s, i) => s + getGastos(i, t.id), 0));
@@ -193,7 +193,7 @@ function iaArmarDatos() {
     state.tarjetas.forEach(t => {
       tot['deuda_' + t.tipo] += getSaldo(ultimo, t.id);
       m.idxs.forEach(i => {
-        tot.pagos_total += state.periodos[i].tarjetas[t.id]?.pagos || 0;
+        tot.pagos_total += getPagos(i, t.id);
         if (t.tipo === 'TC') tot.gastos_TC    += getGastos(i, t.id);
         if (t.tipo === 'CR') tot.intereses_CR += getInteresCR(i, t.id);
       });

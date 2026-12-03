@@ -144,7 +144,7 @@ function getPagosMensuales() {
     const clave = `${yyyy}-${String(mm).padStart(2, '0')}`;
     if (!buckets.has(clave)) buckets.set(clave, { anio: yyyy, mes: mm - 1, TC: 0, CR: 0, OD: 0 });
     const bucket = buckets.get(clave);
-    state.tarjetas.forEach(t => { bucket[t.tipo] += p.tarjetas[t.id]?.pagos || 0; });
+    state.tarjetas.forEach(t => { bucket[t.tipo] += getPagos(idx, t.id); });
   });
 
   const claves = [...buckets.keys()].sort();
@@ -796,7 +796,7 @@ function _mesesCredito(tId) {
     if (!meses.has(clave)) meses.set(clave, { clave, saldoBase: idx > 0 ? getSaldo(idx - 1, tId) : 0, interes: 0, pagos: 0 });
     const m = meses.get(clave);
     m.interes += getInteresCR(idx, tId);
-    m.pagos   += p.tarjetas[tId]?.pagos || 0;
+    m.pagos   += getPagos(idx, tId);
   });
   return [...meses.values()].sort((a, b) => a.clave.localeCompare(b.clave));
 }
@@ -830,15 +830,23 @@ function getPlanCreditos() {
 
       // Tasa mensual: promedio de los últimos 3 meses con interés registrado
       const conInteres = meses.filter(m => m.interes > 0 && m.saldoBase > 0).slice(-3);
-      const tasa = conInteres.length
+      const tasaHist = conInteres.length
         ? conInteres.reduce((s, m) => s + m.interes / m.saldoBase, 0) / conInteres.length
         : null;
+      // La tasa pactada (Mis Cuentas) tiene prioridad sobre la estimada con el historial
+      const tasa       = t.tasa ? tasaMensual(t) : tasaHist;
+      const tasaFuente = t.tasa ? 'pactada' : (tasaHist !== null ? 'historial' : null);
 
       // Cuota: la configurada en Mis Cuentas, si no el promedio pagado (últimos 3 meses con pago)
       const conPago     = meses.filter(m => m.pagos > 0).slice(-3);
       const cuotaPromed = conPago.length ? conPago.reduce((s, m) => s + m.pagos, 0) / conPago.length : 0;
-      const cuota       = t.valorCuota || cuotaPromed;
+      // Con débito automático la cuota se lleva a su equivalente mensual
+      const factorMes   = tieneDebito(t) ? DEBITO_POR_MES[t.debito.frecuencia] : 1;
+      const cuota       = t.valorCuota ? t.valorCuota * factorMes : cuotaPromed;
       const cuotaFuente = t.valorCuota ? 'config' : (cuotaPromed ? 'promedio' : null);
+      const cuotasRestantes = (tieneDebito(t) && t.numCuotas)
+        ? Math.max(0, t.numCuotas - fechasDebito(t, null, _hoyDate()).length)
+        : null;
 
       let sim = null;
       if (cuota > 0) sim = _simularPago(saldo, tasa || 0, cuota);
@@ -849,7 +857,7 @@ function getPlanCreditos() {
       return {
         nombre: t.nombre, saldo, tasa,
         tasaEA: tasa !== null ? Math.pow(1 + tasa, 12) - 1 : null,
-        cuota, cuotaFuente, sim, fin,
+        cuota, cuotaFuente, sim, fin, tasaFuente, cuotasRestantes,
       };
     })
     .filter(Boolean)
@@ -877,7 +885,7 @@ function renderTablaPlanCR() {
     if (!c.cuota)            { terminas = '<span class="plan-aviso">Sin cuota</span>'; porPagar = '—'; }
     else if (c.sim.noBaja)   { terminas = '<span class="plan-alerta">⚠ No baja con esta cuota</span>'; porPagar = '—'; }
     else {
-      terminas = `${mesTxt(c.fin)} <span class="plan-meses">(${c.sim.meses} m)</span>`;
+      terminas = `${mesTxt(c.fin)} <span class="plan-meses">(${c.sim.meses} m${c.cuotasRestantes !== null ? ` · ${c.cuotasRestantes} cuotas` : ''})</span>`;
       porPagar = c.tasa === null ? '—' : formatCOP(Math.round(c.sim.intereses));
     }
     const fuente = c.cuotaFuente === 'promedio' ? ' <span class="plan-meses" title="Promedio pagado — configura la cuota en Mis Cuentas">*</span>' : '';

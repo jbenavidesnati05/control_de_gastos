@@ -1683,3 +1683,42 @@ tbody td {
   .rc-num         { font-size: 22px; }
   .chart-canvas-wrap { height: 220px; }
 }
+
+
+/* ── Créditos: configuración pactada y débito automático ── */
+.col-item { flex-wrap: wrap; }
+.credito-config {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: flex-end;
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px dashed #e2e8f0;
+}
+.credito-config .hidden { display: none; }
+.cfg-tasa { display: flex; gap: 4px; }
+.input-meta-select {
+  padding: 4px 6px;
+  font-size: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  background: white;
+}
+.input-meta-fecha { width: 130px; }
+.cfg-mov { margin-left: auto; }
+
+.celda-debito {
+  font-size: 11px;
+  font-weight: 600;
+  color: #2b6cb0;
+  white-space: nowrap;
+  margin-bottom: 2px;
+}
+.celda-abono { font-size: 11px; color: #276749; white-space: nowrap; }
+.celda-auto  { color: #2b6cb0; font-style: italic; }
+.ac-lock     { font-size: 11px; color: #2b6cb0; margin-left: 4px; }
+
+.tabla-mov { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tabla-mov td { padding: 5px 6px; border-bottom: 1px solid #edf2f7; }
