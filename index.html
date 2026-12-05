@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Control de Gastos</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="stylesheet" href="assets/css/style.css?v=20261203">
+  <link rel="stylesheet" href="assets/css/style.css?v=20261205b">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 </head>
 <body>
@@ -102,6 +102,15 @@
             <input id="input-ingreso" type="text" class="input-ingreso" placeholder="$ 0" inputmode="numeric">
             <p class="col-ayuda">Se usa para calcular qué parte de tu ingreso se va en deudas.</p>
           </div>
+          <div class="col-seccion col-gastos">
+            <h3>Mis gastos fijos</h3>
+            <p class="col-ayuda gf-intro">Pagos que llegan sí o sí y no son deudas: celular, administración, servicios, seguros, predial… No entran en la tabla de deudas; se descuentan del ingreso en Análisis.</p>
+            <ul id="lista-gastos" class="lista-gastos"></ul>
+            <div class="gf-pie">
+              <button id="btn-agregar-gasto" type="button" class="btn-secondary">+ Agregar gasto fijo</button>
+              <span id="gastos-total" class="gf-total"></span>
+            </div>
+          </div>
           <div class="col-seccion col-ia">
             <h3>Análisis con IA (Claude)</h3>
             <div class="ia-key-row">
@@ -111,7 +120,7 @@
               <button id="btn-ia-borrar"  type="button" class="btn-eliminar-col">Quitar</button>
             </div>
             <p id="ia-estado" class="ia-estado"></p>
-            <p class="col-ayuda">La key se guarda solo en este navegador (no en la nube ni en GitHub). Se aplica de inmediato, sin "Guardar cambios".</p>
+            <p class="col-ayuda">La key se guarda en tu cuenta: queda en todos tus dispositivos al iniciar sesión. No se sube a GitHub ni va en los datos del análisis. Se aplica de inmediato, sin "Guardar cambios".</p>
           </div>
           <div class="col-seccion">
             <h3>Tarjetas de Crédito (TC)</h3>
@@ -283,14 +292,14 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
   <!-- App -->
-  <script src="assets/js/data.js?v=20261203"></script>
-  <script src="assets/js/firebase.js?v=20261203"></script>
-  <script src="assets/js/dialogs.js?v=20261203"></script>
-  <script src="assets/js/app.js?v=20261203"></script>
-  <script src="assets/js/notificaciones.js?v=20261203"></script>
-  <script src="assets/js/ia.js?v=20261203"></script>
-  <script src="assets/js/analisis.js?v=20261203"></script>
-  <script src="assets/js/auth.js?v=20261203"></script>
+  <script src="assets/js/data.js?v=20261205b"></script>
+  <script src="assets/js/firebase.js?v=20261205b"></script>
+  <script src="assets/js/dialogs.js?v=20261205b"></script>
+  <script src="assets/js/app.js?v=20261205b"></script>
+  <script src="assets/js/notificaciones.js?v=20261205b"></script>
+  <script src="assets/js/ia.js?v=20261205b"></script>
+  <script src="assets/js/analisis.js?v=20261205b"></script>
+  <script src="assets/js/auth.js?v=20261205b"></script>
 
 </body>
 </html>

@@ -1722,3 +1722,34 @@ tbody td {
 
 .tabla-mov { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tabla-mov td { padding: 5px 6px; border-bottom: 1px solid #edf2f7; }
+
+
+/* ── Gastos fijos (modal) ── */
+.gf-intro { margin: 0 0 10px; }
+.lista-gastos { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.gf-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: flex-end;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f7fafc;
+}
+.gf-item .gf-nombre { flex: 1 1 160px; min-width: 140px; }
+.gf-equiv { font-size: 11px; color: #718096; align-self: center; white-space: nowrap; }
+.gf-item .gf-borrar { margin-left: auto; }
+.gf-vacio { font-size: 12px; color: #a0aec0; padding: 6px 2px; }
+.gf-pie { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.gf-total { font-size: 13px; font-weight: 600; color: #2d3748; }
+.rc-flujo { line-height: 1.5; }
+.notif-tag-gasto {
+  font-size: 10px;
+  font-weight: 600;
+  color: #2b6cb0;
+  background: #ebf8ff;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 4px;
+}

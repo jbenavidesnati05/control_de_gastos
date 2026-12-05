@@ -39,15 +39,37 @@ function _textoVencimiento(dias) {
   return `Vence en ${dias} días`;
 }
 
+// Gastos fijos con fecha: los mensuales avisan como las cuentas; los de pago
+// más espaciado (seguros, predial) avisan con más anticipación para apartar el dinero.
+const UMBRAL_DIAS_GASTO_LARGO = 15;
+
 function obtenerCuentasProximas() {
-  return state.tarjetas
+  const cuentas = state.tarjetas
     .filter(t => t.diaPago && !t.oculta)
     .map(t => {
       const fecha = proximaFechaPago(t.diaPago);
       return { ...t, fecha, dias: _diasHasta(fecha) };
     })
-    .filter(t => t.dias <= UMBRAL_DIAS_NOTIF)
-    .sort((a, b) => a.dias - b.dias);
+    .filter(t => t.dias <= UMBRAL_DIAS_NOTIF);
+
+  const gastos = (typeof gastosFijos === 'function' ? gastosFijos() : [])
+    .map(g => {
+      const fecha = proximoPagoGasto(g);
+      if (!fecha) return null;
+      const umbral = g.frecuencia === 'mensual' ? UMBRAL_DIAS_NOTIF : UMBRAL_DIAS_GASTO_LARGO;
+      const dias   = _diasHasta(fecha);
+      if (dias > umbral) return null;
+      return {
+        id: 'gf-' + g.id, nombre: g.nombre, fecha, dias, esGasto: true,
+        diaPago: fecha.getDate(), valorCuota: g.valor,
+        detalleFecha: g.frecuencia === 'mensual'
+          ? `día ${fecha.getDate()}`
+          : fecha.toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }),
+      };
+    })
+    .filter(Boolean);
+
+  return [...cuentas, ...gastos].sort((a, b) => a.dias - b.dias);
 }
 
 // ── Notificaciones nativas del navegador ──────────────────────────────────────
@@ -82,7 +104,7 @@ function enviarNotificacionesNativas(cuentas) {
   cuentas.forEach(c => {
     if (_yaEnviadaHoy(c.id)) return;
     new Notification('Control de Gastos', {
-      body: `${c.nombre}: ${_textoVencimiento(c.dias).toLowerCase()} (día ${c.diaPago}).`,
+      body: `${c.esGasto ? 'Gasto fijo · ' : ''}${c.nombre}: ${_textoVencimiento(c.dias).toLowerCase()} (${c.detalleFecha || 'día ' + c.diaPago}).`,
       icon: 'favicon.svg',
       tag: `pago-${c.id}-${_fechaHoyStr()}`,
     });
@@ -111,10 +133,10 @@ function renderNotifPanel(cuentas) {
     const li = document.createElement('li');
     li.className = 'notif-item' + (c.dias === 0 ? ' notif-urgente' : '');
     li.innerHTML = `
-      <span class="notif-item-icono"><i class="fa-solid fa-circle-exclamation"></i></span>
+      <span class="notif-item-icono"><i class="fa-solid ${c.esGasto ? 'fa-house' : 'fa-circle-exclamation'}"></i></span>
       <div class="notif-item-info">
-        <span class="notif-item-nombre">${c.nombre}</span>
-        <span class="notif-item-detalle">${_textoVencimiento(c.dias)} · día ${c.diaPago}${c.valorCuota ? ' · ' + formatCOP(c.valorCuota) : ''}</span>
+        <span class="notif-item-nombre">${c.nombre}${c.esGasto ? ' <small class="notif-tag-gasto">gasto fijo</small>' : ''}</span>
+        <span class="notif-item-detalle">${_textoVencimiento(c.dias)} · ${c.detalleFecha || 'día ' + c.diaPago}${c.valorCuota ? ' · ' + formatCOP(c.valorCuota) : ''}</span>
       </div>`;
     lista.appendChild(li);
   });

@@ -264,7 +264,43 @@ function renderResumenCards() {
     mkCard('cr',  'Créditos (CR)',             ultimo.totalCR,  vCR.monto,  vCR.pct)  +
     mkCard('od',  'Otras Deudas (OD)',         ultimo.totalOD,  vOD.monto,  vOD.pct)  +
     mkCard('gen', 'Total General',             ultimo.total,    vTot.monto, vTot.pct) +
-    mkCardCarga();
+    mkCardCarga() +
+    mkCardFlujo();
+}
+
+// Pagos a deudas del último mes COMPLETO (se excluye el mes en curso)
+function _pagosUltimoMesCompleto() {
+  const { labels, total } = getPagosMensuales();
+  const d         = new Date();
+  const mesActual = _nombreMes(d.getFullYear(), d.getMonth());
+  let   i         = labels.length - 1;
+  if (i >= 0 && labels[i] === mesActual) i--;
+  return { pagado: i >= 0 ? total[i] : 0, mes: i >= 0 ? labels[i] : '' };
+}
+
+// Flujo del mes = ingreso − gastos fijos (equivalente mensual) − pagos a deudas.
+// Los gastos fijos no se mezclan con las deudas: solo se restan del ingreso aquí.
+function mkCardFlujo() {
+  const ingreso = state.ingresoMensual || 0;
+  if (!ingreso) return '';
+  const fijos = totalGastosFijosMes();
+  const { pagado, mes } = _pagosUltimoMesCompleto();
+  const libre = ingreso - fijos - pagado;
+  const pct   = v => Math.round((v / ingreso) * 100);
+  const nivel = libre < 0 ? 'risk' : pct(libre) < 15 ? 'warn' : 'ok';
+
+  return `
+    <div class="resumen-card rc-acento-carga rc-carga-${nivel}">
+      <div class="rc-acento-bar"></div>
+      <div class="rc-label">Te queda libre${mes ? ' · ' + mes : ''}</div>
+      <div class="rc-valor">${formatCOP(libre)}</div>
+      <div class="rc-sub rc-flujo">
+        ${fijos
+          ? `Gastos fijos ${formatCOP(fijos)} (${pct(fijos)} %)`
+          : 'Sin gastos fijos · agrégalos en ⚙ Mis Cuentas'}<br>
+        Deudas ${formatCOP(pagado)} (${pct(pagado)} %)
+      </div>
+    </div>`;
 }
 
 // Carga de deuda = lo pagado a TODAS las deudas en el último mes cerrado ÷ ingreso.
@@ -282,13 +318,7 @@ function mkCardCarga() {
   }
 
   // Último mes COMPLETO: se excluye el mes en curso (todavía no tiene todos sus pagos)
-  const { labels, total } = getPagosMensuales();
-  const d        = new Date();
-  const mesActual = _nombreMes(d.getFullYear(), d.getMonth());
-  let   i        = labels.length - 1;
-  if (i >= 0 && labels[i] === mesActual) i--;
-  const pagado = i >= 0 ? total[i]  : 0;
-  const mes    = i >= 0 ? labels[i] : '';
+  const { pagado, mes } = _pagosUltimoMesCompleto();
   const pct    = (pagado / ingreso) * 100;
   const nivel  = pct < 30 ? 'ok' : pct <= 40 ? 'warn' : 'risk';
   const icono  = { ok: '🟢', warn: '🟡', risk: '🔴' }[nivel];

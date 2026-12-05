@@ -51,16 +51,64 @@ function guardar() {
   if (!_uid) return;
   mostrarIndicador(true);
   clearTimeout(_guardadoTimer);
+  _syncPendiente = null;   // lo local manda: descarta una actualización remota en espera
 
   // Debounce: espera 600ms desde el último cambio antes de escribir
   _guardadoTimer = setTimeout(() => {
+    _guardadoTimer = null;
     userDocRef(_uid).set(state)
       .then(() => mostrarIndicador(false))
       .catch(err => {
+        // Antes el error se ocultaba y el indicador decía "Guardado": ahora se avisa
         console.error('Error al guardar:', err);
-        mostrarIndicador(false);
+        const btn = document.getElementById('btn-guardado');
+        if (btn) { btn.textContent = '⚠ Sin guardar'; btn.classList.remove('guardando'); }
+        if (window.dlgAlert && !_errorGuardadoAvisado) {
+          _errorGuardadoAvisado = true;
+          dlgAlert('No se pudo guardar',
+            `Tus últimos cambios no quedaron en la nube (${err.code || err.message}). Revisa tu conexión y vuelve a intentarlo.`,
+            'danger').then(() => { _errorGuardadoAvisado = false; });
+        }
       });
   }, 600);
+}
+let _errorGuardadoAvisado = false;
+
+// ── Sincronización entre pestañas / dispositivos ─────────────────────────────
+// Cada guardado reemplaza el documento completo. Si otra pestaña (o el celular)
+// tenía datos viejos, al guardar borraba lo nuevo (ej: el ingreso). Escuchando
+// los cambios de la nube, todas las pestañas abiertas se mantienen al día.
+let _syncUnsub = null;
+
+function iniciarSincronizacion() {
+  if (_syncUnsub || !_uid) return;
+  _syncUnsub = userDocRef(_uid).onSnapshot(doc => {
+    if (!doc.exists || doc.metadata.hasPendingWrites) return;   // eco de lo propio
+    if (_guardadoTimer) return;                                   // hay cambios locales por subir
+    const remoto = doc.data();
+    if (JSON.stringify(remoto) === JSON.stringify(state)) return;
+    // No interrumpir mientras se edita
+    const modalAbierto = !document.getElementById('modal-overlay').classList.contains('hidden');
+    const editando     = document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+    if (modalAbierto || editando) { _syncPendiente = remoto; return; }
+    aplicarEstadoRemoto(remoto);
+  }, err => console.error('Error de sincronización:', err));
+}
+
+let _syncPendiente = null;
+
+function aplicarEstadoRemoto(remoto) {
+  _syncPendiente = null;
+  state = remoto;
+  [renderHeader, rerenderTabla,
+   () => window.renderAnalisis && renderAnalisis(),
+   () => window.actualizarNotificaciones && actualizarNotificaciones()]
+    .forEach(fn => { try { fn(); } catch (e) { console.error(e); } });
+}
+
+// Aplica una actualización que llegó mientras se editaba (si no hay cambios locales)
+function aplicarSyncPendiente() {
+  if (_syncPendiente && !_guardadoTimer) aplicarEstadoRemoto(_syncPendiente);
 }
 
 async function cargar() {
@@ -737,6 +785,149 @@ async function limpiarDatos() {
   }
 }
 
+// ── Gastos fijos (no son deudas) ──────────────────────────────────────────────
+// state.gastosFijos = [{ id, nombre, valor, frecuencia, variable, fecha }]
+// - frecuencia: cada cuántos meses se paga (mensual … anual)
+// - variable:   true si el valor cambia (servicios): el valor es un promedio
+// - fecha:      'yyyy-mm-dd' de un pago (sirve de referencia para el próximo)
+// Viven aparte de tarjetas/periodos: no afectan saldos ni totales de deuda.
+
+const GASTO_FRECUENCIAS = {
+  mensual:    { label: 'Mensual',    meses: 1 },
+  bimestral:  { label: 'Bimestral',  meses: 2 },
+  trimestral: { label: 'Trimestral', meses: 3 },
+  semestral:  { label: 'Semestral',  meses: 6 },
+  anual:      { label: 'Anual',      meses: 12 },
+};
+
+function gastosFijos() {
+  return Array.isArray(state.gastosFijos) ? state.gastosFijos : [];
+}
+
+// Equivalente mensual (el predial anual de $1.200.000 = $100.000 al mes)
+function gastoMensual(g) {
+  const meses = GASTO_FRECUENCIAS[g.frecuencia]?.meses || 1;
+  return Math.round((g.valor || 0) / meses);
+}
+
+function totalGastosFijosMes(lista = gastosFijos()) {
+  return lista.reduce((s, g) => s + gastoMensual(g), 0);
+}
+
+// Próxima fecha de pago (>= hoy) a partir de la fecha de referencia
+function proximoPagoGasto(g) {
+  if (!g.fecha) return null;
+  const meses = GASTO_FRECUENCIAS[g.frecuencia]?.meses || 1;
+  const ini   = _isoDate(g.fecha);
+  const hoyD  = _hoyDate();
+  for (let k = 0; k < 1200; k++) {
+    const m  = ini.getMonth() + k * meses;
+    const ud = new Date(ini.getFullYear(), m + 1, 0).getDate();
+    const d  = new Date(ini.getFullYear(), m, Math.min(ini.getDate(), ud));
+    if (d >= hoyD) return d;
+  }
+  return null;
+}
+
+// Copia de trabajo mientras el modal está abierto (se aplica con "Guardar cambios")
+let _gastosDraft    = [];
+let _gastosSnapshot = '[]';
+
+function _normGastos(lista) {
+  return JSON.stringify(lista
+    .filter(g => g.nombre.trim() && g.valor > 0)
+    .map(g => ({ id: g.id, nombre: g.nombre.trim(), valor: g.valor, frecuencia: g.frecuencia, variable: !!g.variable, fecha: g.fecha || '' })));
+}
+
+function renderListaGastos() {
+  const ul = document.getElementById('lista-gastos');
+  if (!ul) return;
+  ul.innerHTML = '';
+
+  _gastosDraft.forEach(g => {
+    const li = document.createElement('li');
+    li.className = 'gf-item';
+    li.innerHTML = `
+      <input class="input-nombre-col gf-nombre" type="text" maxlength="30" placeholder="Ej: Seguro moto">
+      <label class="col-item-label"><span>Valor</span>
+        <input class="input-meta input-meta-cuota gf-valor" type="text" inputmode="numeric" placeholder="$ 0">
+      </label>
+      <label class="col-item-label"><span>Se paga</span>
+        <select class="input-meta-select gf-frec">
+          ${Object.entries(GASTO_FRECUENCIAS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}
+        </select>
+      </label>
+      <label class="col-item-label"><span>Tipo</span>
+        <select class="input-meta-select gf-tipo">
+          <option value="fijo">Valor fijo</option>
+          <option value="variable">Variable (promedio)</option>
+        </select>
+      </label>
+      <label class="col-item-label"><span>Fecha de pago</span>
+        <input class="input-meta input-meta-fecha gf-fecha" type="date">
+      </label>
+      <span class="gf-equiv"></span>
+      <button type="button" class="btn-eliminar-col gf-borrar">Eliminar</button>`;
+
+    const $ = sel => li.querySelector(sel);
+    const nombre = $('.gf-nombre'), valor = $('.gf-valor'), frec = $('.gf-frec'),
+          tipo = $('.gf-tipo'), fecha = $('.gf-fecha'), equiv = $('.gf-equiv');
+
+    nombre.value = g.nombre;
+    valor.value  = g.valor ? formatCOP(g.valor) : '';
+    frec.value   = g.frecuencia;
+    tipo.value   = g.variable ? 'variable' : 'fijo';
+    fecha.value  = g.fecha || '';
+
+    const pintarEquiv = () => {
+      equiv.textContent = g.frecuencia !== 'mensual' && g.valor
+        ? `≈ ${formatCOP(gastoMensual(g))}/mes` : '';
+    };
+    const cambio = () => { pintarEquiv(); pintarTotalGastos(); verificarCambiosModal(); };
+
+    nombre.addEventListener('input', () => { g.nombre = nombre.value; cambio(); });
+    valor.addEventListener('focus', () => { valor.value = g.valor ? formatMiles(g.valor) : ''; valor.select(); });
+    valor.addEventListener('input', () => {
+      g.valor = leerNumero(valor.value);
+      valor.value = g.valor ? formatMiles(g.valor) : '';
+      cambio();
+    });
+    valor.addEventListener('blur', () => { valor.value = g.valor ? formatCOP(g.valor) : ''; });
+    frec.addEventListener('change',  () => { g.frecuencia = frec.value; cambio(); });
+    tipo.addEventListener('change',  () => { g.variable = tipo.value === 'variable'; cambio(); });
+    fecha.addEventListener('change', () => { g.fecha = fecha.value; cambio(); });
+    $('.gf-borrar').addEventListener('click', () => {
+      _gastosDraft = _gastosDraft.filter(x => x !== g);
+      renderListaGastos();
+      verificarCambiosModal();
+    });
+
+    pintarEquiv();
+    ul.appendChild(li);
+  });
+
+  if (!_gastosDraft.length) ul.innerHTML = '<li class="gf-vacio">Aún no tienes gastos fijos.</li>';
+  pintarTotalGastos();
+}
+
+function pintarTotalGastos() {
+  const el = document.getElementById('gastos-total');
+  if (!el) return;
+  const validos = _gastosDraft.filter(g => g.valor > 0);
+  const total   = totalGastosFijosMes(validos);
+  const ingreso = leerNumero(document.getElementById('input-ingreso')?.value || '');
+  el.textContent = validos.length
+    ? `Total al mes: ${formatCOP(total)}${ingreso ? ` · ${Math.round(total / ingreso * 100)} % del ingreso` : ''}`
+    : '';
+}
+
+function agregarGastoFijo() {
+  _gastosDraft.push({ id: 'g' + Date.now(), nombre: '', valor: 0, frecuencia: 'mensual', variable: false, fecha: '' });
+  renderListaGastos();
+  const inputs = document.querySelectorAll('#lista-gastos .gf-nombre');
+  inputs[inputs.length - 1]?.focus();
+}
+
 // ── Gestión de columnas ───────────────────────────────────────────────────────
 
 // Snapshot de nombres al abrir — permite cancelar sin guardar
@@ -749,6 +940,9 @@ function abrirModal() {
     renderListaColumnas();
     const inputIng = document.getElementById('input-ingreso');
     inputIng.value = state.ingresoMensual ? formatCOP(state.ingresoMensual) : '';
+    _gastosDraft    = gastosFijos().map(g => ({ ...g }));
+    _gastosSnapshot = _normGastos(_gastosDraft);
+    renderListaGastos();
     if (window.iaRefrescarModal) iaRefrescarModal();
     verificarCambiosModal();
   } catch (err) {
@@ -771,6 +965,7 @@ function cerrarModal(guardar = false) {
   }
   document.getElementById('modal-overlay').classList.add('hidden');
   document.getElementById('nueva-nombre').value = '';
+  aplicarSyncPendiente();
 }
 
 function verificarCambiosModal() {
@@ -790,8 +985,9 @@ function verificarCambiosModal() {
   });
   const inputIng      = document.getElementById('input-ingreso');
   const ingresoCambio = inputIng && leerNumero(inputIng.value) !== (state.ingresoMensual || 0);
+  const gastosCambio  = _normGastos(_gastosDraft) !== _gastosSnapshot;
   const btn = document.getElementById('modal-guardar');
-  if (btn) btn.disabled = !(hayCambios || ingresoCambio);
+  if (btn) btn.disabled = !(hayCambios || ingresoCambio || gastosCambio);
 }
 
 function leerNumero(txt) {
@@ -834,6 +1030,9 @@ function _aplicarCfgCredito(t, c) {
 function guardarCambiosModal() {
   const ingreso = leerNumero(document.getElementById('input-ingreso').value);
   if (ingreso > 0) state.ingresoMensual = ingreso; else delete state.ingresoMensual;
+
+  const gastos = JSON.parse(_normGastos(_gastosDraft));
+  if (gastos.length) state.gastosFijos = gastos; else delete state.gastosFijos;
 
   state.tarjetas.forEach(t => {
     const inputN = document.getElementById(`input-col-${t.id}`);
@@ -1105,6 +1304,7 @@ async function initApp(uid) {
 
   const tieneDatos = await cargar();
   if (!tieneDatos) iniciarNuevo();
+  try { iniciarSincronizacion(); } catch (err) { console.error('Sincronización:', err); }
 
   // Eventos primero: si algún render falla, los botones siguen funcionando
   registrarEventos();
@@ -1136,6 +1336,12 @@ function registrarEventos() {
     document.getElementById('modal-cancelar').addEventListener('click', () => cerrarModal(false));
     document.getElementById('modal-guardar').addEventListener('click', guardarCambiosModal);
     document.getElementById('btn-agregar-col').addEventListener('click', agregarColumna);
+    document.getElementById('btn-agregar-gasto').addEventListener('click', agregarGastoFijo);
+    // Al terminar de editar una celda, aplica cambios de otra pestaña que estaban en espera
+    document.addEventListener('focusout', () => setTimeout(() => {
+      const modalAbierto = !document.getElementById('modal-overlay').classList.contains('hidden');
+      if (!modalAbierto) aplicarSyncPendiente();
+    }, 0));
 
     // Ingreso mensual: miles al escribir, formato moneda al salir
     const inputIng = document.getElementById('input-ingreso');
@@ -1147,6 +1353,7 @@ function registrarEventos() {
     inputIng.addEventListener('input', () => {
       const num = leerNumero(inputIng.value);
       inputIng.value = num ? formatMiles(num) : '';
+      pintarTotalGastos();
       verificarCambiosModal();
     });
     inputIng.addEventListener('blur', () => {

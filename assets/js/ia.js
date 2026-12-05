@@ -1,6 +1,6 @@
 // ── Análisis con IA (Claude) ─────────────────────────────────────────────────
-// La API key se guarda SOLO en el localStorage de este navegador: nunca va a
-// Firestore ni al repositorio. Llamada directa desde el navegador (uso personal).
+// La API key se guarda en el documento Firestore del usuario (ver iaGetKey);
+// nunca va al repositorio. Llamada directa desde el navegador (uso personal).
 // Se usa fetch porque el sitio es estático, sin bundler para el SDK.
 
 // Claude Sonnet 5.5: buen criterio a ~1/4 del costo de Fable 5.2. Razona de forma
@@ -8,16 +8,23 @@
 const IA_MODELO       = 'claude-sonnet-5-5';
 const IA_STORAGE_KEY  = 'cg_claude_api_key';
 
+// Autorizado por el usuario: la key se guarda SOLO en su documento de Firestore
+// (campo iaKey), así funciona en todos sus dispositivos y cada usuario de la app
+// tiene la suya. Nunca se incluye en los datos enviados a la IA.
 function iaGetKey() {
-  try { return localStorage.getItem(IA_STORAGE_KEY) || ''; } catch { return ''; }
+  return state?.iaKey || '';
 }
 
 function iaSetKey(key) {
-  try {
-    if (key) localStorage.setItem(IA_STORAGE_KEY, key);
-    else     localStorage.removeItem(IA_STORAGE_KEY);
-    return true;
-  } catch { return false; }
+  if (key) state.iaKey = key; else delete state.iaKey;
+  guardar();
+  return true;
+}
+
+// Versiones anteriores la guardaban en el navegador: esa copia se elimina para
+// que otro usuario que inicie sesión en el mismo navegador no la herede.
+function iaLimpiarKeyLocal() {
+  try { localStorage.removeItem(IA_STORAGE_KEY); } catch { /* nada */ }
 }
 
 // Traduce los errores de la API a mensajes claros
@@ -90,10 +97,11 @@ function iaRefrescarModal() {
   input.placeholder = key ? `Guardada: ${key.slice(0, 10)}…${key.slice(-4)}` : 'sk-ant-api03-…';
   document.getElementById('btn-ia-probar').disabled = !key;
   document.getElementById('btn-ia-borrar').disabled = !key;
-  iaPintarEstado(key ? 'Key guardada en este navegador.' : 'Sin key configurada.');
+  iaPintarEstado(key ? 'Key guardada en tu cuenta.' : 'Sin key configurada.');
 }
 
 function initIA() {
+  iaLimpiarKeyLocal();
   const input = document.getElementById('input-ia-key');
   if (!input || input._iaInit) return;
   input._iaInit = true;
@@ -102,9 +110,9 @@ function initIA() {
     const key = input.value.trim();
     if (!key) { iaPintarEstado('Pega tu API key primero.', 'error'); return; }
     if (!key.startsWith('sk-ant-')) { iaPintarEstado('Eso no parece una API key de Anthropic (empieza por sk-ant-).', 'error'); return; }
-    if (!iaSetKey(key)) { iaPintarEstado('Este navegador no permite guardar datos (¿modo privado?).', 'error'); return; }
+    iaSetKey(key);
     iaRefrescarModal();
-    iaPintarEstado('Key guardada en este navegador. Pulsa "Probar conexión".', 'ok');
+    iaPintarEstado('Key guardada en tu cuenta (sirve en todos tus dispositivos). Pulsa "Probar conexión".', 'ok');
   });
 
   document.getElementById('btn-ia-probar').addEventListener('click', async () => {
@@ -122,7 +130,7 @@ function initIA() {
   });
 
   document.getElementById('btn-ia-borrar').addEventListener('click', async () => {
-    const ok = await dlgConfirm('Quitar API key', '¿Quitar la API key de este navegador?', 'warning', 'Quitar');
+    const ok = await dlgConfirm('Quitar API key', '¿Quitar la API key de tu cuenta? Dejará de funcionar en todos tus dispositivos.', 'warning', 'Quitar');
     if (!ok) return;
     iaSetKey('');
     iaRefrescarModal();
@@ -158,11 +166,16 @@ function iaMesesCerrados() {
   return [...meses.values()].sort((a, b) => a.clave.localeCompare(b.clave));
 }
 
+function _isoLocal(d) {
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+}
+
 function iaArmarDatos() {
   const meses     = iaMesesCerrados();
   const detalle   = meses.slice(-IA_MESES_DETALLE);
   const tendencia = meses.slice(-IA_MESES_TENDENCIA);
   const ingreso   = state.ingresoMensual || 0;
+  const fijosMes  = totalGastosFijosMes();
 
   // Valores de una cuenta en un mes
   const valoresMes = (t, m) => {
@@ -200,7 +213,10 @@ function iaArmarDatos() {
     });
     Object.keys(tot).forEach(k => { if (k !== 'mes') tot[k] = _iaRedondear(tot[k]); });
     tot.deuda_total = tot.deuda_TC + tot.deuda_CR + tot.deuda_OD;
-    if (ingreso) tot.carga_deuda_pct = +((tot.pagos_total / ingreso) * 100).toFixed(1);
+    if (ingreso) {
+      tot.carga_deuda_pct = +((tot.pagos_total / ingreso) * 100).toFixed(1);
+      if (fijosMes) tot.compromiso_total_pct = +(((tot.pagos_total + fijosMes) / ingreso) * 100).toFixed(1);
+    }
     return tot;
   });
 
@@ -228,6 +244,23 @@ function iaArmarDatos() {
     cuentas,
     tendencia_6_meses: tendenciaTot,
     plan_creditos:    plan,
+    ...(gastosFijos().length ? {
+      gastos_fijos: {
+        total_mensual_equivalente: _iaRedondear(fijosMes),
+        ...(ingreso ? { pct_ingreso: +((fijosMes / ingreso) * 100).toFixed(1) } : {}),
+        items: gastosFijos().map(g => {
+          const prox = proximoPagoGasto(g);
+          return {
+            nombre:              g.nombre,
+            valor:               _iaRedondear(g.valor),
+            frecuencia:          g.frecuencia,
+            tipo:                g.variable ? 'variable (promedio estimado)' : 'fijo',
+            equivalente_mensual: _iaRedondear(gastoMensual(g)),
+            ...(prox ? { proximo_pago: _isoLocal(prox) } : {}),
+          };
+        }),
+      },
+    } : {}),
   };
 }
 
@@ -252,7 +285,7 @@ function iaRenderPreview() {
   cont.innerHTML = `
     <p class="ia-meta">
       Meses: <strong>${datos.meses_analizados.join(', ')}</strong> ·
-      ${datos.cuentas.length} cuentas · ~${tokens.toLocaleString('es-CO')} tokens de datos
+      ${datos.cuentas.length} cuentas${datos.gastos_fijos ? ` · ${datos.gastos_fijos.items.length} gastos fijos` : ''} · ~${tokens.toLocaleString('es-CO')} tokens de datos
     </p>
     ${aviso}
     <pre class="ia-json"></pre>`;
@@ -297,6 +330,8 @@ Cómo leer los datos:
 - TC y OD: "gastos" = aumento de la deuda en el mes (compras + intereses).
 - CR: "intereses" = interés puro del mes.
 - carga_deuda_pct = pagos del mes / ingreso mensual registrado.
+- gastos_fijos (si existe): pagos obligatorios que NO son deudas (servicios, administración, seguros, predial…). No tienen saldo ni intereses; no los analices como deuda. equivalente_mensual reparte los pagos anuales, semestrales, etc. por mes. Los de tipo "variable" son un promedio estimado.
+- compromiso_total_pct = (pagos a deudas + gastos fijos mensuales actuales) / ingreso. Indica cuánto del ingreso queda comprometido; lo que sobra es lo libre. Los gastos fijos son la configuración actual, aplicada a cada mes.
 
 Regla principal: OBJETIVIDAD.
 - Afirma solo lo que los datos muestran directamente. No supongas causas, intenciones ni de dónde sale el dinero.
@@ -304,7 +339,9 @@ Regla principal: OBJETIVIDAD.
 - Un pago en $0 o un dato raro puede ser un registro incompleto: no lo trates como un hecho ni como impago.
 - No repitas cifras que la persona ya ve en su tablero; usa una cifra solo cuando sea la evidencia de un comportamiento.
 
-Párrafo (máximo 4 frases): la tendencia general de la deuda, la carga frente al ingreso y el comportamiento más relevante que se observa, en lenguaje claro.
+Párrafo (máximo 4 frases): la tendencia general de la deuda, la carga frente al ingreso (y el compromiso total con gastos fijos, si hay datos) y el comportamiento más relevante que se observa, en lenguaje claro.
+
+Gastos fijos: tenlos en cuenta para medir cuánto margen real queda. Si un pago anual o semestral (seguro, predial) vence en los próximos 3 meses, puedes recomendar apartar dinero para él. No inventes gastos que no estén en la lista.
 
 Recomendaciones (exactamente 3): cada una nace de un comportamiento observable en los datos (por ejemplo: una tarjeta cuyos gastos superan sus pagos varios meses seguidos, un crédito con la tasa más alta, una carga de deuda por encima del 40 %). Cada recomendación incluye:
 - alerta: título corto del comportamiento a vigilar.
